@@ -132,6 +132,43 @@ jobs:
               grep -q my.site /etc/caddy/Caddyfile && test -f /etc/caddy/selfsync.caddy
             '
           done
+      # #27: selfsync-admin передаёт команде окружение selfsync.service целиком, а не
+      # два зашитых значения. systemctl и systemd-run — заглушки: печатают аргументы.
+      - name: selfsync-admin — окружение сервиса
+        run: |
+          root=$(mktemp -d) stub=$(mktemp -d)
+          printf '#!/bin/sh\necho "selfsync 0.0.0"\n' > /tmp/selfsync && chmod +x /tmp/selfsync
+          SELFSYNC_ROOT=$root sh deploy/install.sh --no-proxy --binary /tmp/selfsync --version 0.0.0 --no-start
+          cat > "$stub/systemctl" <<'EOF'
+          #!/bin/sh
+          case "$*" in
+          *EnvironmentFiles*) printf '%s\n' '/etc/a.env (ignore_errors=no)' '/etc/b.env (ignore_errors=yes)' ;;
+          *Environment*) printf '%s\n' 'SELFSYNC_TRUSTED_PROXY=1 "SELFSYNC_X=a b" "SELFSYNC_Y=\$(id)\`id\`\"" SELFSYNC_LOG=debug' ;;
+          esac
+          EOF
+          printf '#!/bin/sh\nprintf "%%s\\n" "$@"\n' > "$stub/systemd-run"
+          chmod +x "$stub/systemctl" "$stub/systemd-run"
+          PATH=$stub:$PATH sh "$root/usr/local/bin/selfsync-admin" doctor "a b" > out.txt
+          cat out.txt
+          cat > want.txt <<'EOF'
+          EnvironmentFile=-/etc/a.env
+          -p
+          EnvironmentFile=-/etc/b.env
+          -E
+          SELFSYNC_TRUSTED_PROXY=1
+          -E
+          SELFSYNC_X=a b
+          -E
+          SELFSYNC_Y=$(id)`id`"
+          -E
+          SELFSYNC_LOG=debug
+          -E
+          SELFSYNC_LOG=warn
+          /usr/local/bin/selfsync
+          doctor
+          a b
+          EOF
+          grep -A 99 'EnvironmentFile=-/etc/a.env' out.txt | diff -u want.txt -
       - name: quickstart — compose и образ из релиза
         working-directory: deploy/quickstart
         run: |

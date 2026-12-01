@@ -153,28 +153,71 @@ done
 
 URL=""
 [ -n "$DOMAIN" ] && URL="https://$DOMAIN"
+# install.conf перезаписывается при каждом запуске; свои настройки — в override.conf
+# (systemctl edit selfsync.service), его скрипт не трогает. Прежние версии скрипта
+# предлагали править install.conf: если в нём что-то изменено, копия остаётся в /root.
+dropin="$ROOT/etc/systemd/system/selfsync.service.d/install.conf"
 {
-	echo "# Записано deploy/install.sh; правьте здесь, а не в selfsync.service."
+	echo "# Записано deploy/install.sh и перезаписывается при обновлении."
+	echo "# Свои настройки: systemctl edit selfsync.service (файл override.conf)."
 	echo "[Service]"
 	[ -n "$URL" ] && echo "Environment=SELFSYNC_PUBLIC_URL=$URL"
 	[ "$PROXY" = caddy ] && echo "Environment=SELFSYNC_TRUSTED_PROXY=1"
 	true
-} >"$ROOT/etc/systemd/system/selfsync.service.d/install.conf"
+} >"$TMP/install.conf"
+if [ -f "$dropin" ] &&
+	grep -v -e '^#' -e '^[[:space:]]*$' "$dropin" | grep -vqxF -f "$TMP/install.conf"; then
+	mkdir -p "$ROOT/root"
+	saved="$ROOT/root/selfsync-install.conf-$(date +%Y%m%d-%H%M%S)"
+	cp "$dropin" "$saved"
+	say "в $dropin были свои настройки — копия в $saved;"
+	say "перенесите нужные строки: systemctl edit selfsync.service"
+fi
+cp "$TMP/install.conf" "$dropin"
 
 # Служебные команды от имени сервиса (DynamicUser): права на данные остаются его.
+# Окружение берётся у selfsync.service в момент запуска (install.conf, override.conf,
+# EnvironmentFile=): doctor и остальные команды видят те же SELFSYNC_*, что сервер.
 # Вывод — через cat: systemd-run --pipe с терминалом на stdin/stdout падает в
 # непривилегированном LXC.
-cat >"$ROOT/usr/local/bin/selfsync-admin" <<EOF
+cat >"$ROOT/usr/local/bin/selfsync-admin" <<'EOF'
 #!/bin/sh
 # selfsync от имени сервиса: selfsync-admin token list, selfsync-admin verify, …
-st=\$(mktemp)
-{ systemd-run --quiet --wait --collect --pipe \\
-	-p DynamicUser=yes -p User=selfsync -p Group=selfsync \\
-	-p StateDirectory=selfsync -p StateDirectoryMode=0700 -p UMask=0077 \\
-	-p ReadWritePaths=-/var/lib/selfsync-backups \\
-	-E SELFSYNC_PUBLIC_URL=$URL -E SELFSYNC_LOG=warn \\
-	/usr/local/bin/selfsync "\$@" </dev/null 2>&1; echo \$? >"\$st"; } | cat
-code=\$(cat "\$st"); rm -f "\$st"; exit "\$code"
+set -f
+unit=selfsync.service
+# Environment= systemctl печатает в кавычках shell ("A=b c" "D=\$x"): разбирает eval.
+env=$(systemctl show -p Environment --value "$unit" 2>/dev/null) || env=""
+# EnvironmentFiles — по строке «путь (ignore_errors=…)»; в обратном порядке, потому
+# что ниже каждый вставляется в начало, а порядок важен: поздний файл перекрывает.
+files=$(systemctl show -p EnvironmentFiles --value "$unit" 2>/dev/null |
+	sed -n '1!G;h;$p') || files=""
+set -- /usr/local/bin/selfsync "$@"
+n=$#
+eval "set -- $env SELFSYNC_LOG=warn \"\$@\""
+# Первые $# - n слов — переменные окружения: каждая в свой -E, команда — после них.
+i=$(($# - n))
+for a; do
+	shift
+	if [ "$i" -gt 0 ]; then
+		set -- "$@" -E "$a"
+		i=$((i - 1))
+	else
+		set -- "$@" "$a"
+	fi
+done
+IFS='
+'
+for f in $files; do
+	set -- -p "EnvironmentFile=-${f% (ignore_errors=*}" "$@"
+done
+unset IFS
+st=$(mktemp)
+{ systemd-run --quiet --wait --collect --pipe \
+	-p DynamicUser=yes -p User=selfsync -p Group=selfsync \
+	-p StateDirectory=selfsync -p StateDirectoryMode=0700 -p UMask=0077 \
+	-p ReadWritePaths=-/var/lib/selfsync-backups \
+	"$@" </dev/null 2>&1; echo $? >"$st"; } | cat
+code=$(cat "$st"); rm -f "$st"; exit "$code"
 EOF
 chmod 0755 "$ROOT/usr/local/bin/selfsync-admin"
 
@@ -233,7 +276,8 @@ if [ "$PROXY" = caddy ]; then
 	fi
 else
 	say "без прокси: selfsync слушает 127.0.0.1:8085; настройте свой (deploy/nginx, deploy/caddy)"
-	say "и включите SELFSYNC_TRUSTED_PROXY=1 в /etc/systemd/system/selfsync.service.d/install.conf"
+	say "и включите адрес клиента из X-Forwarded-For: systemctl edit selfsync.service,"
+	say "в нём [Service] и Environment=SELFSYNC_TRUSTED_PROXY=1"
 fi
 
 if [ "$START" = 0 ]; then
