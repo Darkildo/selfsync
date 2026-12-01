@@ -2,6 +2,11 @@
 
 Release notes for each version; earlier versions are described on the [releases page](https://github.com/Darkildo/selfsync/releases).
 
+## Unreleased
+
+- **Deployment, fix** ([#27](https://github.com/Darkildo/selfsync/issues/27)). `selfsync-admin` passed the command only two variables fixed at install time (`SELFSYNC_PUBLIC_URL` and `SELFSYNC_LOG`), so `selfsync-admin doctor` and the other admin commands saw every other setting of `selfsync.service` at its default. Behind Caddy, `doctor` warned that `SELFSYNC_TRUSTED_PROXY` was off although the server had it on, and quotas and `SELFSYNC_RATE_*` were not the server's either. The wrapper now reads the service's environment from systemd each time it runs (`Environment=` from `install.conf`, `systemctl edit` overrides and `EnvironmentFile=`), so a changed setting needs no reinstall. Run `install.sh` again to get the new wrapper.
+- **Deployment, fix.** Running `install.sh` again rewrote `/etc/systemd/system/selfsync.service.d/install.conf`, and settings added there were lost, including `SELFSYNC_TRUSTED_PROXY=1` that the script itself told `--no-proxy` users to add there. Your own settings now belong in `systemctl edit selfsync.service` (`override.conf`, which the script never touches), and the script says so. If `install.conf` has lines the script did not write, a copy is saved to `/root/selfsync-install.conf-<time>` before it is rewritten, with a note to move them.
+
 ## 0.10.1
 
 - **CLI, fix** ([#24](https://github.com/Darkildo/selfsync/issues/24)). With `use_wait = true` in the folder's config, `selfsync-cli run --once` synced and reported `Idle` but never exited, and commands that sync first (`history`, `revert`, `trash`, `conflicts`, `rekey` and the like) hung the same way: the long-poll request kept the cycle busy. A single cycle now runs without long polling; the saved setting is unchanged and still applies to `run` without `--once`.
