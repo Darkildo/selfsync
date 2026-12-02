@@ -185,6 +185,7 @@ const lv: Dict = {
   "diag.tls": "sertifikāts netiek pieņemts: pašparakstīts, beidzies derīguma termiņš vai izsniegts citam nosaukumam. Serverim šai adresei vajadzīgs uzticamas sertifikācijas iestādes (piemēram, Let's Encrypt) izsniegts sertifikāts.",
   "diag.dns": "servera nosaukums nav atrasts — pārbaudiet adresi",
   "diag.refused": "savienojums atteikts — serveris nedarbojas vai ports ir slēgts",
+  "diag.closed": "serveris aizvēra savienojumu, neatbildot — tas īslaicīgi nav pieejams vai kaut kas šajā tīklā pārtrauc savienojumu; mēģiniet vēlāk",
   "diag.timeout": "nav atbildes — adrese no šī tīkla nav sasniedzama vai ir bloķēta",
   "diag.network": "tīkla kļūda: {detail}",
   "diag.notSelfsync": "šī adrese nav selfsync serveris ({detail}) — pārbaudiet adresi un ceļu starpniekserverī",

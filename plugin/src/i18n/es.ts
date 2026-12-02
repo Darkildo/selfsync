@@ -185,6 +185,7 @@ const es: Dict = {
   "diag.tls": "certificado no aceptado: autofirmado, caducado o emitido para otro nombre. El servidor necesita para esta dirección un certificado de una autoridad de confianza (como Let's Encrypt).",
   "diag.dns": "no se encontró el nombre del servidor — comprueba la dirección",
   "diag.refused": "conexión rechazada — el servidor no está en marcha o el puerto está cerrado",
+  "diag.closed": "el servidor cerró la conexión sin responder — no está disponible temporalmente o algo en esta red corta la conexión; inténtelo más tarde",
   "diag.timeout": "sin respuesta — la dirección no es accesible desde esta red o está bloqueada",
   "diag.network": "error de red: {detail}",
   "diag.notSelfsync": "esta dirección no es un servidor selfsync ({detail}) — comprueba la dirección y la ruta en el proxy",

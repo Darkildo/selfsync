@@ -185,6 +185,7 @@ const sl: Dict = {
   "diag.tls": "potrdilo ni sprejeto: samopodpisano, poteklo ali izdano za drugo ime. Strežnik potrebuje potrdilo zaupanja vrednega izdajatelja (na primer Let's Encrypt) za ta naslov.",
   "diag.dns": "imena strežnika ni mogoče najti — preverite naslov",
   "diag.refused": "povezava zavrnjena — strežnik ne teče ali so vrata zaprta",
+  "diag.closed": "strežnik je zaprl povezavo brez odgovora — začasno ni dosegljiv ali nekaj v tem omrežju prekinja povezavo; poskusite znova pozneje",
   "diag.timeout": "ni odgovora — naslov iz tega omrežja ni dosegljiv ali je blokiran",
   "diag.network": "napaka omrežja: {detail}",
   "diag.notSelfsync": "ta naslov ni strežnik selfsync ({detail}) — preverite naslov in pot v posredniškem strežniku",

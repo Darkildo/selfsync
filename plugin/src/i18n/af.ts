@@ -185,6 +185,7 @@ const af: Dict = {
   "diag.tls": "sertifikaat nie aanvaar nie: self-onderteken, verval of vir 'n ander naam uitgereik. Die bediener het 'n sertifikaat van 'n vertroude owerheid (soos Let's Encrypt) vir hierdie adres nodig.",
   "diag.dns": "bedienernaam nie gevind nie — kontroleer die adres",
   "diag.refused": "verbinding geweier — die bediener loop nie of die poort is toe",
+  "diag.closed": "die bediener het die verbinding gesluit sonder om te antwoord — dit is tydelik onbeskikbaar of iets op hierdie netwerk verbreek die verbinding; probeer later weer",
   "diag.timeout": "geen antwoord nie — die adres is onbereikbaar van hierdie netwerk af of is geblokkeer",
   "diag.network": "netwerkfout: {detail}",
   "diag.notSelfsync": "hierdie adres is nie 'n selfsync-bediener nie ({detail}) — kontroleer die adres en die pad in die instaanbediener",

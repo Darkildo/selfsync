@@ -185,6 +185,7 @@ const sq: Dict = {
   "diag.tls": "certifikata nuk u pranua: e vetënënshkruar, e skaduar ose e lëshuar për një emër tjetër. Serveri ka nevojë për një certifikatë nga një autoritet i besuar (si Let's Encrypt) për këtë adresë.",
   "diag.dns": "emri i serverit nuk u gjet — kontrolloni adresën",
   "diag.refused": "lidhja u refuzua — serveri nuk është në punë ose porta është e mbyllur",
+  "diag.closed": "serveri e mbylli lidhjen pa u përgjigjur — është përkohësisht i padisponueshëm ose diçka në këtë rrjet e ndërpret lidhjen; provoni më vonë",
   "diag.timeout": "asnjë përgjigje — adresa nuk arrihet nga ky rrjet ose është e bllokuar",
   "diag.network": "gabim rrjeti: {detail}",
   "diag.notSelfsync": "kjo adresë nuk është server selfsync ({detail}) — kontrolloni adresën dhe shtegun në proxy",

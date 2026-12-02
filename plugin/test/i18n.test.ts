@@ -49,6 +49,7 @@ test("проверка соединения: тексты шагов", async () 
   setLanguage("ru");
   assert.equal(diagText({ step: "server", level: "ok", code: "ok", detail: "0.4.0" }), "отвечает, selfsync 0.4.0");
   assert.match(diagText({ step: "server", level: "fail", code: "tls", detail: "" }), /сертификат/);
+  assert.match(diagText({ step: "server", level: "fail", code: "closed", detail: "" }), /закрыл соединение/);
   assert.match(diagText({ step: "body", level: "fail", code: "body_limit", detail: "HTTP 413" }), /client_max_body_size/);
   assert.match(diagText({ step: "longpoll", level: "warn", code: "no_longpoll", detail: "" }), /Сервер работает постоянно/);
   assert.equal(diagText({ step: "token", level: "ok", code: "read_only", detail: "" }), "принят, устройство только для чтения");

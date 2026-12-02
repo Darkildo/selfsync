@@ -185,6 +185,7 @@ const nanTw: Dict = {
   "diag.tls": "tsìng-su bô hōo tsiap-siū: ka-tī tshiam-miâ, kuè-kî, iah-sī hoat hōo pa̍t-ê miâ. Sū-ho̍k-khì ài ū tsit-ê tē-tsí ê, tuì ē-tàng sìn-jīm ê ki-kòo (pí-lūn Let's Encrypt) hoat ê tsìng-su.",
   "diag.dns": "tshuē bô sū-ho̍k-khì ê miâ — tshiánn kiám-tsa tē-tsí",
   "diag.refused": "liân-suàn hōo lâng kī-tsua̍t — sū-ho̍k-khì bô teh tsáu iah-sī port kuainn--leh",
+  "diag.closed": "sū-ho̍k-khì bô ìn tō kā liân-suàn kuainn--khí-lâi — i tsit-má lâm-sî bē-īng-tit, iah-sī tsit-ê bāng-lōo lāi ū mi̍h-kiānn kā liân-suàn tīng--tuānn; āu-pái koh tshì",
   "diag.timeout": "bô ìn — tuì tsit-ê bāng-lōo liân bē kàu tsit-ê tē-tsí, iah-sī hōo lâng tòng--leh",
   "diag.network": "bāng-lōo tshò-ngōo: {detail}",
   "diag.notSelfsync": "tsit-ê tē-tsí m̄-sī selfsync sū-ho̍k-khì ({detail}) — tshiánn kiám-tsa tē-tsí kah tāi-lí sū-ho̍k-khì lāi ê lōo-kìng",

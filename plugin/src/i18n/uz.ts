@@ -185,6 +185,7 @@ const uz: Dict = {
   "diag.tls": "sertifikat qabul qilinmadi: oʻzi imzolagan, muddati oʻtgan yoki boshqa nom uchun berilgan. Serverga ushbu manzil uchun ishonchli sertifikat markazidan (masalan, Let's Encrypt) olingan sertifikat kerak.",
   "diag.dns": "server nomi topilmadi — manzilni tekshiring",
   "diag.refused": "ulanish rad etildi — server ishlamayapti yoki port yopiq",
+  "diag.closed": "server javob bermasdan ulanishni yopdi — u vaqtincha mavjud emas yoki bu tarmoqdagi nimadir ulanishni uzmoqda; keyinroq qayta urinib ko'ring",
   "diag.timeout": "javob yoʻq — manzilga bu tarmoqdan ulanib boʻlmaydi yoki u bloklangan",
   "diag.network": "tarmoq xatosi: {detail}",
   "diag.notSelfsync": "bu manzil selfsync serveri emas ({detail}) — manzilni va proksidagi yoʻlni tekshiring",

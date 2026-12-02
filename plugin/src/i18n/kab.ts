@@ -185,6 +185,7 @@ const kab: Dict = {
   "diag.tls": "aselkin ur yettwaqbal ara: yezmel iman-is, yemmut neɣ yettunefk i yisem nniḍen. Aqeddac yesra aselkin seg tdabut tettwaḍmen (am Let's Encrypt) i tansa-a.",
   "diag.dns": "isem n uqeddac ulac-it — senqed tansa",
   "diag.refused": "tuqqna tettwagi — aqeddac ur yetteddu ara neɣ tawwurt tmedel",
+  "diag.closed": "aqeddac imdel tuqqna war ma yerra — ur yettwaf ara akka tura neɣ kra deg uẓeṭṭa-a yegzem tuqqna; ɛreḍ tikkelt-nniḍen ticki",
   "diag.timeout": "ulac tiririt — tansa ur tettwaweḍ ara seg uzeṭṭa-a neɣ tettusewḥel",
   "diag.network": "tuccḍa n uzeṭṭa: {detail}",
   "diag.notSelfsync": "tansa-a mačči d aqeddac selfsync ({detail}) — senqed tansa d ubrid deg upṛuksi",

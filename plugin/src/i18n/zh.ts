@@ -185,6 +185,7 @@ const zh: Dict = {
   "diag.tls": "证书未被接受：自签名、已过期或为其他名称签发。服务器需要为此地址提供由受信任机构（例如 Let's Encrypt）签发的证书。",
   "diag.dns": "找不到服务器名称——请检查地址",
   "diag.refused": "连接被拒绝——服务器未运行或端口已关闭",
+  "diag.closed": "服务器未作应答就关闭了连接——服务器暂时不可用，或此网络中的某些设备中断了连接；请稍后重试",
   "diag.timeout": "无应答——从此网络无法访问该地址或已被阻止",
   "diag.network": "网络错误：{detail}",
   "diag.notSelfsync": "此地址不是 selfsync 服务器（{detail}）——请检查地址及代理中的路径",

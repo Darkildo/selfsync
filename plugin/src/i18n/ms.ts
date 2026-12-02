@@ -185,6 +185,7 @@ const ms: Dict = {
   "diag.tls": "sijil tidak diterima: ditandatangani sendiri, tamat tempoh atau dikeluarkan untuk nama lain. Pelayan memerlukan sijil daripada pihak berkuasa yang dipercayai (seperti Let's Encrypt) untuk alamat ini.",
   "diag.dns": "nama pelayan tidak ditemui — semak alamat",
   "diag.refused": "sambungan ditolak — pelayan tidak berjalan atau port ditutup",
+  "diag.closed": "pelayan menutup sambungan tanpa menjawab — ia tidak tersedia buat sementara atau sesuatu dalam rangkaian ini memutuskan sambungan; cuba lagi nanti",
   "diag.timeout": "tiada jawapan — alamat tidak dapat dicapai dari rangkaian ini atau disekat",
   "diag.network": "ralat rangkaian: {detail}",
   "diag.notSelfsync": "alamat ini bukan pelayan selfsync ({detail}) — semak alamat dan laluan dalam proksi",

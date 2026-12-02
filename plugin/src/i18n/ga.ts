@@ -185,6 +185,7 @@ const ga: Dict = {
   "diag.tls": "níor glacadh leis an teastas: féinsínithe, imithe in éag nó eisithe d’ainm eile. Tá teastas ó údarás iontaofa (amhail Let's Encrypt) don seoladh seo ag teastáil ón bhfreastalaí.",
   "diag.dns": "níor aimsíodh ainm an fhreastalaí — seiceáil an seoladh",
   "diag.refused": "diúltaíodh don cheangal — níl an freastalaí ag rith nó tá an port dúnta",
+  "diag.closed": "dhún an freastalaí an nasc gan freagra a thabhairt — níl sé ar fáil faoi láthair nó tá rud éigin ar an líonra seo ag briseadh an naisc; bain triail eile as ar ball",
   "diag.timeout": "gan freagra — ní féidir teacht ar an seoladh ón líonra seo nó tá sé blocáilte",
   "diag.network": "earráid líonra: {detail}",
   "diag.notSelfsync": "ní freastalaí selfsync é an seoladh seo ({detail}) — seiceáil an seoladh agus an chonair sa seachfhreastalaí",

@@ -185,6 +185,7 @@ const tl: Dict = {
   "diag.tls": "hindi tinanggap ang certificate: self-signed, expired o ibinigay para sa ibang pangalan. Kailangan ng server ng certificate mula sa pinagkakatiwalaang awtoridad (gaya ng Let's Encrypt) para sa address na ito.",
   "diag.dns": "hindi nahanap ang pangalan ng server — suriin ang address",
   "diag.refused": "tinanggihan ang koneksyon — hindi tumatakbo ang server o sarado ang port",
+  "diag.closed": "isinara ng server ang koneksyon nang hindi sumasagot — pansamantala itong hindi available o may bagay sa network na ito na pumuputol sa koneksyon; subukan muli mamaya",
   "diag.timeout": "walang sagot — hindi maabot ang address mula sa network na ito o naka-block",
   "diag.network": "error sa network: {detail}",
   "diag.notSelfsync": "hindi selfsync server ang address na ito ({detail}) — suriin ang address at ang path sa proxy",

@@ -185,6 +185,7 @@ const sk: Dict = {
   "diag.tls": "certifikát nebol prijatý: je podpísaný sám sebou, platnosť mu vypršala alebo bol vydaný pre iný názov. Server potrebuje pre túto adresu certifikát od dôveryhodnej autority (napríklad Let's Encrypt).",
   "diag.dns": "názov servera sa nenašiel — skontrolujte adresu",
   "diag.refused": "pripojenie odmietnuté — server nebeží alebo je port zatvorený",
+  "diag.closed": "server ukončil spojenie bez odpovede — je dočasne nedostupný alebo niečo v tejto sieti spojenie prerušuje; skúste to neskôr",
   "diag.timeout": "žiadna odpoveď — adresa je z tejto siete nedostupná alebo blokovaná",
   "diag.network": "chyba siete: {detail}",
   "diag.notSelfsync": "táto adresa nie je server selfsync ({detail}) — skontrolujte adresu a cestu v proxy",

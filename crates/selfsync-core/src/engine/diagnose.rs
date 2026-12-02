@@ -31,7 +31,21 @@ fn check(step: &str, level: DiagLevel, code: &str, detail: impl Into<String>) ->
 pub fn classify_network(message: &str) -> &'static str {
     let m = message.to_ascii_lowercase();
     let any = |xs: &[&str]| xs.iter().any(|x| m.contains(x));
+    // Обрыв раньше сертификата: Android пишет «SSL HandshakeException: connection
+    // closed», когда сервер (или вход перед ним) закрыл TCP посреди рукопожатия, —
+    // к сертификату это отношения не имеет.
     if any(&[
+        "connection closed",
+        "connection_closed",
+        "connection reset",
+        "connection_reset",
+        "econnreset",
+        "socket hang up",
+        "unexpected end of stream",
+        "unexpected eof",
+    ]) {
+        "closed"
+    } else if any(&[
         "cert",
         "ssl",
         "tls",
@@ -337,6 +351,21 @@ mod tests {
             "refused"
         );
         assert_eq!(classify_network("тайм-аут: request timed out"), "timeout");
-        assert_eq!(classify_network("socket hang up"), "network");
+        assert_eq!(
+            classify_network("SSL HandshakeException: connection closed"),
+            "closed"
+        );
+        assert_eq!(classify_network("net::ERR_CONNECTION_CLOSED"), "closed");
+        assert_eq!(classify_network("net::ERR_CONNECTION_RESET"), "closed");
+        assert_eq!(classify_network("read ECONNRESET"), "closed");
+        assert_eq!(classify_network("socket hang up"), "closed");
+        assert_eq!(
+            classify_network("javax.net.ssl.SSLHandshakeException: Chain validation failed"),
+            "tls"
+        );
+        assert_eq!(
+            classify_network("net::ERR_INTERNET_DISCONNECTED"),
+            "network"
+        );
     }
 }

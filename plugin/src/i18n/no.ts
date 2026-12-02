@@ -185,6 +185,7 @@ const no: Dict = {
   "diag.tls": "sertifikatet godtas ikke: selvsignert, utløpt eller utstedt for et annet navn. Serveren trenger et sertifikat fra en klarert utsteder (for eksempel Let's Encrypt) for denne adressen.",
   "diag.dns": "servernavnet ble ikke funnet — sjekk adressen",
   "diag.refused": "tilkoblingen ble avvist — serveren kjører ikke, eller porten er stengt",
+  "diag.closed": "serveren lukket tilkoblingen uten å svare — den er midlertidig utilgjengelig, eller noe på dette nettverket bryter tilkoblingen; prøv igjen senere",
   "diag.timeout": "ikke noe svar — adressen kan ikke nås fra dette nettverket eller er blokkert",
   "diag.network": "nettverksfeil: {detail}",
   "diag.notSelfsync": "denne adressen er ikke en selfsync-server ({detail}) — sjekk adressen og stien i proxyen",

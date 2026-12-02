@@ -185,6 +185,7 @@ const la: Dict = {
   "diag.tls": "testimonium non acceptum: a se ipso signatum, exspiratum aut alii nomini datum. Servitrum testimonio ab auctoritate fida (ut Let's Encrypt) pro hac inscriptione eget.",
   "diag.dns": "nomen servitri non inventum — inspice inscriptionem",
   "diag.refused": "conexio recusata — servitrum non currit aut porta clausa est",
+  "diag.closed": "servitrum conexionem clausit nec respondit — ad tempus non praesto est aut aliquid in hoc rete conexionem abrumpit; postea iterum conare",
   "diag.timeout": "nullum responsum — inscriptio ex hoc reti non attingitur aut impedita est",
   "diag.network": "error retis: {detail}",
   "diag.notSelfsync": "haec inscriptio non est servitrum selfsync ({detail}) — inspice inscriptionem et viam in procuratore",

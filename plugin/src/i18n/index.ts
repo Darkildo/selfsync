@@ -99,6 +99,7 @@ export function diagText(c: DiagCheck): string {
     tls: "diag.tls",
     dns: "diag.dns",
     refused: "diag.refused",
+    closed: "diag.closed",
     timeout: "diag.timeout",
     network: "diag.network",
     not_selfsync: "diag.notSelfsync",

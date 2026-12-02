@@ -185,6 +185,7 @@ const vi: Dict = {
   "diag.tls": "chứng chỉ không được chấp nhận: tự ký, đã hết hạn hoặc được cấp cho tên khác. Máy chủ cần một chứng chỉ từ tổ chức tin cậy (như Let's Encrypt) cho địa chỉ này.",
   "diag.dns": "không tìm thấy tên máy chủ — hãy kiểm tra địa chỉ",
   "diag.refused": "kết nối bị từ chối — máy chủ không chạy hoặc cổng đang đóng",
+  "diag.closed": "máy chủ đã đóng kết nối mà không trả lời — máy chủ tạm thời không khả dụng hoặc có gì đó trong mạng này cắt kết nối; hãy thử lại sau",
   "diag.timeout": "không có phản hồi — không thể truy cập địa chỉ từ mạng này hoặc bị chặn",
   "diag.network": "lỗi mạng: {detail}",
   "diag.notSelfsync": "địa chỉ này không phải máy chủ selfsync ({detail}) — hãy kiểm tra địa chỉ và đường dẫn trong proxy",

@@ -185,6 +185,7 @@ const nn: Dict = {
   "diag.tls": "sertifikatet blir ikkje godteke: sjølvsignert, utgått eller utferda for eit anna namn. Tenaren treng eit sertifikat frå ein klarert utferdar (til dømes Let's Encrypt) for denne adressa.",
   "diag.dns": "fann ikkje tenarnamnet — sjekk adressa",
   "diag.refused": "tilkoplinga vart avvist — tenaren køyrer ikkje, eller porten er stengd",
+  "diag.closed": "tenaren lukka sambandet utan å svare — han er mellombels utilgjengeleg, eller noko på dette nettverket bryt sambandet; prøv igjen seinare",
   "diag.timeout": "ikkje noko svar — adressa er ikkje nåbar frå dette nettverket eller er blokkert",
   "diag.network": "nettverksfeil: {detail}",
   "diag.notSelfsync": "denne adressa er ikkje ein selfsync-tenar ({detail}) — sjekk adressa og stigen i proxyen",

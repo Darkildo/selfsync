@@ -185,6 +185,7 @@ const ptBr: Dict = {
   "diag.tls": "certificado não aceito: autoassinado, expirado ou emitido para outro nome. O servidor precisa de um certificado de uma autoridade confiável (como Let's Encrypt) para este endereço.",
   "diag.dns": "nome do servidor não encontrado — verifique o endereço",
   "diag.refused": "conexão recusada — o servidor não está em execução ou a porta está fechada",
+  "diag.closed": "o servidor fechou a conexão sem responder — está temporariamente indisponível ou algo nesta rede interrompe a conexão; tente mais tarde",
   "diag.timeout": "sem resposta — o endereço está inacessível a partir desta rede ou bloqueado",
   "diag.network": "erro de rede: {detail}",
   "diag.notSelfsync": "este endereço não é um servidor selfsync ({detail}) — verifique o endereço e o caminho no proxy",

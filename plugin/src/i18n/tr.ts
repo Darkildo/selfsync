@@ -185,6 +185,7 @@ const tr: Dict = {
   "diag.tls": "sertifika kabul edilmedi: kendinden imzalı, süresi dolmuş veya başka bir ad için verilmiş. Sunucunun bu adres için güvenilir bir sertifika yetkilisinden (örneğin Let's Encrypt) alınmış bir sertifikaya ihtiyacı var.",
   "diag.dns": "sunucu adı bulunamadı — adresi kontrol edin",
   "diag.refused": "bağlantı reddedildi — sunucu çalışmıyor veya bağlantı noktası kapalı",
+  "diag.closed": "sunucu yanıt vermeden bağlantıyı kapattı — geçici olarak kullanılamıyor ya da bu ağdaki bir şey bağlantıyı kesiyor; daha sonra yeniden deneyin",
   "diag.timeout": "yanıt yok — adrese bu ağdan ulaşılamıyor veya engelleniyor",
   "diag.network": "ağ hatası: {detail}",
   "diag.notSelfsync": "bu adres bir selfsync sunucusu değil ({detail}) — adresi ve proxy'deki yolu kontrol edin",
