@@ -185,6 +185,7 @@ const gl: Dict = {
   "diag.tls": "certificado non aceptado: autoasinado, caducado ou emitido para outro nome. O servidor necesita un certificado dunha autoridade de confianza (como Let's Encrypt) para este enderezo.",
   "diag.dns": "non se atopou o nome do servidor — comproba o enderezo",
   "diag.refused": "conexión rexeitada — o servidor non está en marcha ou o porto está pechado",
+  "diag.closed": "o servidor pechou a conexión sen responder — non está dispoñible temporalmente ou algo nesta rede corta a conexión; ténteo máis tarde",
   "diag.timeout": "sen resposta — o enderezo non é accesible desde esta rede ou está bloqueado",
   "diag.network": "erro de rede: {detail}",
   "diag.notSelfsync": "este enderezo non é un servidor selfsync ({detail}) — comproba o enderezo e a ruta no proxy",

@@ -185,6 +185,7 @@ const zhTw: Dict = {
   "diag.tls": "憑證未被接受：自簽、已過期或為其他名稱核發。伺服器需要為此位址提供由受信任機構（例如 Let's Encrypt）核發的憑證。",
   "diag.dns": "找不到伺服器名稱——請檢查位址",
   "diag.refused": "連線被拒——伺服器未執行或連接埠已關閉",
+  "diag.closed": "伺服器未回應就關閉了連線——伺服器暫時無法使用，或此網路中的某些設備中斷了連線；請稍後再試",
   "diag.timeout": "沒有回應——從此網路無法連到該位址，或已遭封鎖",
   "diag.network": "網路錯誤：{detail}",
   "diag.notSelfsync": "此位址不是 selfsync 伺服器（{detail}）——請檢查位址和代理伺服器中的路徑",

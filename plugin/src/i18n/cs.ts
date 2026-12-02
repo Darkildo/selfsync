@@ -185,6 +185,7 @@ const cs: Dict = {
   "diag.tls": "certifikát nebyl přijat: je podepsaný sám sebou, prošlý nebo vydaný pro jiný název. Server potřebuje pro tuto adresu certifikát od důvěryhodné autority (například Let's Encrypt).",
   "diag.dns": "název serveru nenalezen — zkontrolujte adresu",
   "diag.refused": "připojení odmítnuto — server neběží nebo je port zavřený",
+  "diag.closed": "server ukončil spojení bez odpovědi — je dočasně nedostupný nebo něco v této síti spojení přerušuje; zkuste to později",
   "diag.timeout": "žádná odpověď — adresa není z této sítě dostupná nebo je blokovaná",
   "diag.network": "chyba sítě: {detail}",
   "diag.notSelfsync": "tato adresa není server selfsync ({detail}) — zkontrolujte adresu a cestu v proxy",

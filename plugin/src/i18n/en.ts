@@ -184,6 +184,7 @@ export const en = {
   "diag.tls": "certificate not accepted: self-signed, expired or issued for another name. The server needs a certificate from a trusted authority (such as Let's Encrypt) for this address.",
   "diag.dns": "server name not found — check the address",
   "diag.refused": "connection refused — the server is not running or the port is closed",
+  "diag.closed": "the server closed the connection without answering — it is temporarily unavailable, or something on this network breaks the connection; try again later",
   "diag.timeout": "no answer — the address is unreachable from this network or blocked",
   "diag.network": "network error: {detail}",
   "diag.notSelfsync": "this address is not a selfsync server ({detail}) — check the address and the path in the proxy",

@@ -185,6 +185,7 @@ const ro: Dict = {
   "diag.tls": "certificat neacceptat: autosemnat, expirat sau emis pentru alt nume. Serverul are nevoie de un certificat de la o autoritate de încredere (de exemplu Let's Encrypt) pentru această adresă.",
   "diag.dns": "numele serverului nu a fost găsit — verificați adresa",
   "diag.refused": "conexiune refuzată — serverul nu rulează sau portul este închis",
+  "diag.closed": "serverul a închis conexiunea fără să răspundă — este temporar indisponibil sau ceva din această rețea întrerupe conexiunea; încercați mai târziu",
   "diag.timeout": "niciun răspuns — adresa nu este accesibilă din această rețea sau este blocată",
   "diag.network": "eroare de rețea: {detail}",
   "diag.notSelfsync": "această adresă nu este un server selfsync ({detail}) — verificați adresa și calea din proxy",

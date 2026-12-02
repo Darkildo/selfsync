@@ -185,6 +185,7 @@ const fi: Dict = {
   "diag.tls": "varmennetta ei hyväksytty: itse allekirjoitettu, vanhentunut tai myönnetty toiselle nimelle. Palvelin tarvitsee tälle osoitteelle luotetun myöntäjän (kuten Let's Encrypt) varmenteen.",
   "diag.dns": "palvelimen nimeä ei löytynyt — tarkista osoite",
   "diag.refused": "yhteys torjuttiin — palvelin ei ole käynnissä tai portti on suljettu",
+  "diag.closed": "palvelin sulki yhteyden vastaamatta — se on tilapäisesti poissa käytöstä tai jokin tässä verkossa katkaisee yhteyden; yritä myöhemmin uudelleen",
   "diag.timeout": "ei vastausta — osoite ei ole tavoitettavissa tästä verkosta tai se on estetty",
   "diag.network": "verkkovirhe: {detail}",
   "diag.notSelfsync": "tämä osoite ei ole selfsync-palvelin ({detail}) — tarkista osoite ja välityspalvelimen polku",

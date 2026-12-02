@@ -185,6 +185,7 @@ const lt: Dict = {
   "diag.tls": "sertifikatas nepriimtas: pasirašytas pačio serverio, nebegaliojantis arba išduotas kitam pavadinimui. Serveriui šiam adresui reikia patikimos sertifikavimo įstaigos (pavyzdžiui, Let's Encrypt) sertifikato.",
   "diag.dns": "serverio pavadinimas nerastas — patikrinkite adresą",
   "diag.refused": "ryšys atmestas — serveris neveikia arba prievadas uždarytas",
+  "diag.closed": "serveris uždarė ryšį neatsakęs — jis laikinai nepasiekiamas arba kažkas šiame tinkle nutraukia ryšį; bandykite vėliau",
   "diag.timeout": "atsakymo nėra — adresas šiame tinkle nepasiekiamas arba užblokuotas",
   "diag.network": "tinklo klaida: {detail}",
   "diag.notSelfsync": "šis adresas nėra selfsync serveris ({detail}) — patikrinkite adresą ir kelią tarpiniame serveryje",

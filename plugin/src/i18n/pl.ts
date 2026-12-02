@@ -185,6 +185,7 @@ const pl: Dict = {
   "diag.tls": "certyfikat nie został zaakceptowany: samopodpisany, wygasły lub wystawiony dla innej nazwy. Serwer potrzebuje dla tego adresu certyfikatu od zaufanego urzędu (np. Let's Encrypt).",
   "diag.dns": "nie znaleziono nazwy serwera — sprawdź adres",
   "diag.refused": "połączenie odrzucone — serwer nie działa lub port jest zamknięty",
+  "diag.closed": "serwer zamknął połączenie bez odpowiedzi — jest chwilowo niedostępny albo coś w tej sieci przerywa połączenie; spróbuj później",
   "diag.timeout": "brak odpowiedzi — adres jest nieosiągalny z tej sieci lub zablokowany",
   "diag.network": "błąd sieci: {detail}",
   "diag.notSelfsync": "pod tym adresem nie ma serwera selfsync ({detail}) — sprawdź adres i ścieżkę w proxy",

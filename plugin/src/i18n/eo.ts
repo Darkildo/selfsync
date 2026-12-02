@@ -185,6 +185,7 @@ const eo: Dict = {
   "diag.tls": "atestilo ne akceptita: memsubskribita, eksvalidiĝinta aŭ eldonita por alia nomo. La servilo bezonas atestilon de fidinda aŭtoritato (ekzemple Let's Encrypt) por ĉi tiu adreso.",
   "diag.dns": "servila nomo ne trovita — kontrolu la adreson",
   "diag.refused": "konekto rifuzita — la servilo ne funkcias aŭ la pordo estas fermita",
+  "diag.closed": "la servilo fermis la konekton sen respondi — ĝi estas portempe neatingebla aŭ io en ĉi tiu reto rompas la konekton; reprovu poste",
   "diag.timeout": "neniu respondo — la adreso estas neatingebla el ĉi tiu reto aŭ blokita",
   "diag.network": "reta eraro: {detail}",
   "diag.notSelfsync": "ĉi tiu adreso ne estas selfsync-servilo ({detail}) — kontrolu la adreson kaj la vojon en la prokurilo",

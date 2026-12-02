@@ -185,6 +185,7 @@ const nl: Dict = {
   "diag.tls": "certificaat niet geaccepteerd: zelfondertekend, verlopen of uitgegeven voor een andere naam. De server heeft voor dit adres een certificaat nodig van een vertrouwde instantie (zoals Let's Encrypt).",
   "diag.dns": "servernaam niet gevonden — controleer het adres",
   "diag.refused": "verbinding geweigerd — de server draait niet of de poort is gesloten",
+  "diag.closed": "de server sloot de verbinding zonder te antwoorden — hij is tijdelijk onbereikbaar of iets in dit netwerk verbreekt de verbinding; probeer het later opnieuw",
   "diag.timeout": "geen antwoord — het adres is vanaf dit netwerk onbereikbaar of geblokkeerd",
   "diag.network": "netwerkfout: {detail}",
   "diag.notSelfsync": "dit adres is geen selfsync-server ({detail}) — controleer het adres en het pad in de proxy",

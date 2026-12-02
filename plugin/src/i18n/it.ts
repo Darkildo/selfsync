@@ -185,6 +185,7 @@ const it: Dict = {
   "diag.tls": "certificato non accettato: autofirmato, scaduto o emesso per un altro nome. Il server ha bisogno, per questo indirizzo, di un certificato di un'autorità attendibile (come Let's Encrypt).",
   "diag.dns": "nome del server non trovato — controlla l'indirizzo",
   "diag.refused": "connessione rifiutata — il server non è in esecuzione o la porta è chiusa",
+  "diag.closed": "il server ha chiuso la connessione senza rispondere — è temporaneamente non disponibile o qualcosa in questa rete interrompe la connessione; riprova più tardi",
   "diag.timeout": "nessuna risposta — l'indirizzo non è raggiungibile da questa rete o è bloccato",
   "diag.network": "errore di rete: {detail}",
   "diag.notSelfsync": "questo indirizzo non è un server selfsync ({detail}) — controlla l'indirizzo e il percorso nel proxy",

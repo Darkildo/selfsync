@@ -185,6 +185,7 @@ const sw: Dict = {
   "diag.tls": "cheti hakikukubaliwa: kimejisaini chenyewe, kimeisha muda au kimetolewa kwa jina lingine. Seva inahitaji cheti kutoka kwa mamlaka inayoaminika (kama Let's Encrypt) kwa anwani hii.",
   "diag.dns": "jina la seva halikupatikana — kagua anwani",
   "diag.refused": "muunganisho umekataliwa — seva haifanyi kazi au mlango umefungwa",
+  "diag.closed": "seva ilifunga muunganisho bila kujibu — haipatikani kwa muda au kitu fulani kwenye mtandao huu kinakata muunganisho; jaribu tena baadaye",
   "diag.timeout": "hakuna jibu — anwani haifikiki kutoka mtandao huu au imezuiwa",
   "diag.network": "hitilafu ya mtandao: {detail}",
   "diag.notSelfsync": "anwani hii si seva ya selfsync ({detail}) — kagua anwani na njia kwenye proksi",

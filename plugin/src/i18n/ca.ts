@@ -185,6 +185,7 @@ const ca: Dict = {
   "diag.tls": "certificat no acceptat: autosignat, caducat o emès per a un altre nom. El servidor necessita un certificat d'una autoritat de confiança (com Let's Encrypt) per a aquesta adreça.",
   "diag.dns": "no s'ha trobat el nom del servidor — comprova l'adreça",
   "diag.refused": "connexió rebutjada — el servidor no està en marxa o el port està tancat",
+  "diag.closed": "el servidor ha tancat la connexió sense respondre — no està disponible temporalment o alguna cosa d'aquesta xarxa talla la connexió; torneu-ho a provar més tard",
   "diag.timeout": "sense resposta — l'adreça no és accessible des d'aquesta xarxa o està bloquejada",
   "diag.network": "error de xarxa: {detail}",
   "diag.notSelfsync": "aquesta adreça no és un servidor selfsync ({detail}) — comprova l'adreça i el camí al servidor intermediari",

@@ -185,6 +185,7 @@ const az: Dict = {
   "diag.tls": "sertifikat qəbul edilmədi: özü tərəfindən imzalanıb, müddəti bitib və ya başqa ad üçün verilib. Serverə bu ünvan üçün etibarlı sertifikat mərkəzindən (məsələn, Let's Encrypt) sertifikat lazımdır.",
   "diag.dns": "server adı tapılmadı — ünvanı yoxlayın",
   "diag.refused": "bağlantı rədd edildi — server işləmir və ya port bağlıdır",
+  "diag.closed": "server cavab vermədən bağlantını bağladı — müvəqqəti əlçatan deyil və ya bu şəbəkədə nəsə bağlantını kəsir; sonra yenidən cəhd edin",
   "diag.timeout": "cavab yoxdur — ünvan bu şəbəkədən əlçatan deyil və ya bloklanıb",
   "diag.network": "şəbəkə xətası: {detail}",
   "diag.notSelfsync": "bu ünvan selfsync serveri deyil ({detail}) — ünvanı və proksidəki yolu yoxlayın",

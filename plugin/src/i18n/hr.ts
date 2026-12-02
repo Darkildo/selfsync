@@ -185,6 +185,7 @@ const hr: Dict = {
   "diag.tls": "certifikat nije prihvaćen: samopotpisan, istekao ili izdan za drugi naziv. Poslužitelju je potreban certifikat pouzdanog izdavatelja (na primjer Let's Encrypt) za ovu adresu.",
   "diag.dns": "naziv poslužitelja nije pronađen — provjerite adresu",
   "diag.refused": "veza je odbijena — poslužitelj nije pokrenut ili je port zatvoren",
+  "diag.closed": "poslužitelj je zatvorio vezu bez odgovora — privremeno je nedostupan ili nešto u ovoj mreži prekida vezu; pokušajte kasnije",
   "diag.timeout": "nema odgovora — adresa nije dostupna iz ove mreže ili je blokirana",
   "diag.network": "mrežna pogreška: {detail}",
   "diag.notSelfsync": "na ovoj adresi nije selfsync poslužitelj ({detail}) — provjerite adresu i putanju u proxyju",

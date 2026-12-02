@@ -185,6 +185,7 @@ const da: Dict = {
   "diag.tls": "certifikatet accepteres ikke: selvsigneret, udløbet eller udstedt til et andet navn. Serveren skal have et certifikat fra en betroet udsteder (f.eks. Let's Encrypt) til denne adresse.",
   "diag.dns": "servernavnet blev ikke fundet — tjek adressen",
   "diag.refused": "forbindelsen blev afvist — serveren kører ikke, eller porten er lukket",
+  "diag.closed": "serveren lukkede forbindelsen uden at svare — den er midlertidigt utilgængelig, eller noget på dette netværk afbryder forbindelsen; prøv igen senere",
   "diag.timeout": "intet svar — adressen kan ikke nås fra dette netværk eller er blokeret",
   "diag.network": "netværksfejl: {detail}",
   "diag.notSelfsync": "denne adresse er ikke en selfsync-server ({detail}) — tjek adressen og stien i proxyen",

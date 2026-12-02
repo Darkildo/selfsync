@@ -185,6 +185,7 @@ const oc: Dict = {
   "diag.tls": "certificat pas acceptat : autosignat, expirat o emés per un autre nom. Lo servidor a besonh d’un certificat d’una autoritat de fisança (coma Let's Encrypt) per aquesta adreça.",
   "diag.dns": "nom del servidor pas trobat — verificatz l’adreça",
   "diag.refused": "connexion refusada — lo servidor fonciona pas o lo pòrt es tampat",
+  "diag.closed": "lo servidor a tampat la connexion sens respondre — es temporàriament indisponible o quicòm sus aqueste ret talha la connexion; ensajatz mai tard",
   "diag.timeout": "cap de responsa — l’adreça es inaccessibla dempuèi aquesta ret o es blocada",
   "diag.network": "error de ret : {detail}",
   "diag.notSelfsync": "aquesta adreça es pas un servidor selfsync ({detail}) — verificatz l’adreça e lo camin dins lo proxy",

@@ -185,6 +185,7 @@ const hu: Dict = {
   "diag.tls": "a tanúsítvány nincs elfogadva: önaláírt, lejárt vagy más névre szól. A szervernek megbízható hitelesítésszolgáltatótól (például Let's Encrypt) származó tanúsítványra van szüksége ehhez a címhez.",
   "diag.dns": "a szerver neve nem található — ellenőrizze a címet",
   "diag.refused": "a kapcsolat elutasítva — a szerver nem fut, vagy a port zárva van",
+  "diag.closed": "a szerver válasz nélkül bontotta a kapcsolatot — átmenetileg nem érhető el, vagy valami ezen a hálózaton megszakítja a kapcsolatot; próbálja újra később",
   "diag.timeout": "nincs válasz — a cím ebből a hálózatból nem érhető el, vagy blokkolva van",
   "diag.network": "hálózati hiba: {detail}",
   "diag.notSelfsync": "ez a cím nem selfsync szerver ({detail}) — ellenőrizze a címet és a proxyban beállított útvonalat",

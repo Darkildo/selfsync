@@ -185,6 +185,7 @@ const id: Dict = {
   "diag.tls": "sertifikat tidak diterima: ditandatangani sendiri, kedaluwarsa, atau diterbitkan untuk nama lain. Server memerlukan sertifikat dari otoritas tepercaya (seperti Let's Encrypt) untuk alamat ini.",
   "diag.dns": "nama server tidak ditemukan — periksa alamatnya",
   "diag.refused": "koneksi ditolak — server tidak berjalan atau port tertutup",
+  "diag.closed": "server menutup koneksi tanpa menjawab — server sementara tidak tersedia atau sesuatu di jaringan ini memutus koneksi; coba lagi nanti",
   "diag.timeout": "tidak ada jawaban — alamat tidak dapat dijangkau dari jaringan ini atau diblokir",
   "diag.network": "kesalahan jaringan: {detail}",
   "diag.notSelfsync": "alamat ini bukan server selfsync ({detail}) — periksa alamat dan jalur di proxy",

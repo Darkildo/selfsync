@@ -185,6 +185,7 @@ const fr: Dict = {
   "diag.tls": "certificat refusé : auto-signé, expiré ou émis pour un autre nom. Le serveur a besoin d'un certificat d'une autorité de confiance (comme Let's Encrypt) pour cette adresse.",
   "diag.dns": "nom du serveur introuvable — vérifiez l'adresse",
   "diag.refused": "connexion refusée — le serveur n'est pas lancé ou le port est fermé",
+  "diag.closed": "le serveur a fermé la connexion sans répondre — il est temporairement indisponible ou quelque chose sur ce réseau coupe la connexion ; réessayez plus tard",
   "diag.timeout": "pas de réponse — l'adresse est injoignable depuis ce réseau ou bloquée",
   "diag.network": "erreur réseau : {detail}",
   "diag.notSelfsync": "cette adresse n'est pas un serveur selfsync ({detail}) — vérifiez l'adresse et le chemin dans le proxy",

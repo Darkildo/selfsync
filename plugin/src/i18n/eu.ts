@@ -185,6 +185,7 @@ const eu: Dict = {
   "diag.tls": "ziurtagiria ez da onartu: autosinatua, iraungia edo beste izen baterako emana. Zerbitzariak konfiantzazko autoritate batek (adibidez, Let's Encrypt) helbide honetarako emandako ziurtagiria behar du.",
   "diag.dns": "ez da aurkitu zerbitzariaren izena — egiaztatu helbidea",
   "diag.refused": "konexioa baztertu da — zerbitzaria ez dago martxan edo ataka itxita dago",
+  "diag.closed": "zerbitzariak konexioa itxi du erantzun gabe — aldi baterako ez dago erabilgarri edo sare honetako zerbaitek konexioa eteten du; saiatu geroago",
   "diag.timeout": "ez dago erantzunik — helbidea ez dago eskuragarri sare honetatik edo blokeatuta dago",
   "diag.network": "sare-errorea: {detail}",
   "diag.notSelfsync": "helbide hau ez da selfsync zerbitzari bat ({detail}) — egiaztatu helbidea eta proxyko bidea",
