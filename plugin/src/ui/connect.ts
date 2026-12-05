@@ -11,7 +11,29 @@ import { t } from "../i18n.ts";
 import type SelfsyncPlugin from "../main.ts";
 import { normalizeServer } from "../settings.ts";
 import type { DiagCheck, UiResult } from "../types.ts";
+import { confirm } from "./confirm.ts";
 import { DiagnoseModal } from "./diagnose.ts";
+
+/** Адрес без TLS, не локальный и не во внутренней сети: токен и (без
+ *  шифрования) заметки пойдут открытым текстом. */
+export function insecureServer(server: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(server);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== "http:") return false;
+  const h = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (h === "localhost" || h.endsWith(".localhost") || h === "::1" || h.endsWith(".ts.net") || h.endsWith(".local")) return false;
+  const v4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(h);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    // loopback, частные сети, CGNAT (Tailscale)
+    if (a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 100 && b >= 64 && b <= 127)) return false;
+  }
+  return true;
+}
 
 export class ConnectModal extends Modal {
   private closed = false;
@@ -61,8 +83,16 @@ export class ConnectModal extends Modal {
           .setButtonText(t("connect.submit"))
           .setCta()
           .onClick(async () => {
-            b.setDisabled(true);
             const server = normalizeServer(this.server);
+            // Ссылка obsidian://selfsync-connect может прийти от кого угодно: без
+            // этого вопроса один клик перенёс бы уже подключённое устройство (и весь
+            // vault, без шифрования) на чужой сервер.
+            const cur = this.plugin.settings;
+            if (cur.token && cur.server && normalizeServer(cur.server) !== server) {
+              if (!(await confirm(this.app, t("connect.switchServer", { from: cur.server, to: server }), t("connect.switchAction")))) return;
+            }
+            if (insecureServer(server) && !(await confirm(this.app, t("connect.insecure", { server }), t("connect.insecureAction")))) return;
+            b.setDisabled(true);
             const err = await this.plugin.redeem(server, this.code.trim(), device.trim() || this.plugin.settings.deviceName, {
               secret: this.secret,
               check: this.check,

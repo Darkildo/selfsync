@@ -122,6 +122,8 @@ async fn one_pass(cx: &Ctx) -> SyncResult<bool> {
             }
         }
         changed |= pull(cx).await?;
+        // Подтверждение удалений с сервера действует на один pull.
+        cx.with_mut(|s| s.allow_remote_deletes = false);
         // Ждут только файлы без места на сервере — до следующего цикла.
         let only_held = !pushed && cx.with(|s| s.quota_hold.is_some());
         if only_held || cx.with(|s| s.index.pending_count() == 0 || s.read_only) {

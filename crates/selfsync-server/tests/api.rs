@@ -1214,9 +1214,15 @@ async fn auth_rate_limited() {
         let r = get("ns_wrong".into(), "198.51.100.5").await;
         assert_eq!(r.status, StatusCode::UNAUTHORIZED);
     }
-    let r = get(good.clone(), "198.51.100.5").await;
+    let r = get("ns_wrong".into(), "198.51.100.5").await;
     assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(r.headers["retry-after"], "60");
+    // действующий токен с того же адреса блокировка не останавливает: перебор
+    // неверных с общего адреса (прокси, NAT) не отрезает настоящие устройства
+    assert_eq!(
+        get(good.clone(), "198.51.100.5").await.status,
+        StatusCode::OK
+    );
     assert_eq!(get(good, "198.51.100.6").await.status, StatusCode::OK);
 }
 

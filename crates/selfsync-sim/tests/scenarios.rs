@@ -764,6 +764,9 @@ fn rate_limited_client_waits_retry_after() {
             .unwrap();
     };
     block(&w, selfsync_server::db::now_ms() + 120_000);
+    // Действующий токен блокировка не останавливает (иначе перебор с общего адреса
+    // отрезал бы настоящие устройства): 429 получает только неверный.
+    let real = std::mem::replace(&mut w.clients[1].token, "ns_wrong".into());
     w.user_edit(1, "a.md");
     w.sync(1);
     let st = w.clients[1].status.clone().unwrap();
@@ -782,6 +785,7 @@ fn rate_limited_client_waits_retry_after() {
     assert!(w.clients[1].wake.is_some_and(|at| at >= retry_at));
     // блокировка снята, время вышло — синк проходит сам
     block(&w, 0);
+    w.clients[1].token = real;
     w.now = retry_at;
     w.tick(1);
     w.drain(1);
@@ -3681,6 +3685,13 @@ fn names(n: usize) -> Vec<String> {
     (0..n).map(|i| format!("n/{i}.md")).collect()
 }
 
+fn remote_mass_delete_notice(w: &World, c: usize) -> Option<(u32, u32)> {
+    w.clients[c].notices.iter().find_map(|n| match n {
+        Notice::RemoteMassDelete { count, total } => Some((*count, *total)),
+        _ => None,
+    })
+}
+
 fn mass_delete_notice(w: &World, c: usize) -> Option<(u32, u32)> {
     w.clients[c].notices.iter().find_map(|n| match n {
         Notice::MassDelete { count, total } => Some((*count, *total)),
@@ -3725,8 +3736,22 @@ fn mass_delete_waits_for_confirmation() {
             .iter()
             .any(|(r, res)| *r == 7 && matches!(res, UiResult::Ok))
     );
-    finish(&mut w);
     assert!(w.server_files().is_empty(), "после подтверждения — удалены");
+
+    // Другое устройство: 60 удалений с сервера разом — тоже только с подтверждения.
+    w.sync(0);
+    assert_eq!(blocked_reason(&w, 0).as_deref(), Some("mass_delete"));
+    assert_eq!(remote_mass_delete_notice(&w, 0), Some((60, 60)));
+    assert_eq!(w.clients[0].fs.snapshot().len(), 60, "ничего не удалено");
+    w.deliver(
+        0,
+        Event::Command {
+            req: 8,
+            command: UiCommand::AllowDeletes,
+        },
+    );
+    w.drain(0);
+    finish(&mut w);
     assert!(w.clients[0].fs.snapshot().is_empty());
 }
 

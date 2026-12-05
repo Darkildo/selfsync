@@ -32,7 +32,7 @@ pub const LOCK_FILE: &str = "lock";
 #[cfg(unix)]
 fn lock_folder(state: &Path) -> anyhow::Result<Option<std::fs::File>> {
     use std::os::fd::AsRawFd;
-    std::fs::create_dir_all(state)?;
+    crate::config::ensure_state_dir(state)?;
     let f = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)

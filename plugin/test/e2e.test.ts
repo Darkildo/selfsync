@@ -690,7 +690,15 @@ describe("сбои файловой системы", () => {
     assert.deepEqual(await b.runner.command({ type: "allowDeletes" }), { type: "ok" });
     await b.runner.idle();
     assert.equal(b.status?.state, "idle");
+    // На другом устройстве 60 удалений с сервера разом — тоже только с подтверждения.
     await a.sync();
+    assert.equal(a.status?.state, "blocked");
+    assert.equal(a.status?.reason, "mass_delete");
+    assert.ok(a.notices.some((n) => n.kind === "remoteMassDelete" && n.count === 60 && n.total === 60), JSON.stringify(a.notices));
+    assert.equal((await a.files()).size, 60, "до подтверждения ничего не удалено");
+    assert.deepEqual(await a.runner.command({ type: "allowDeletes" }), { type: "ok" });
+    await a.runner.idle();
+    assert.equal(a.status?.state, "idle");
     assert.equal((await a.files()).size, 0);
     for (const c of [a, b]) await c.stop();
   });
