@@ -176,6 +176,14 @@ pub(crate) struct State {
     /// Пользователь подтвердил массовое удаление (`UiCommand::AllowDeletes`):
     /// действует на один полный обход.
     pub allow_deletes: bool,
+    /// То же для удалений, пришедших с сервера (см. `pull::hold_remote_mass_delete`):
+    /// отдельный флаг, потому что `allow_deletes` забирает полный обход раньше pull.
+    /// Действует до конца ближайшего pull.
+    pub allow_remote_deletes: bool,
+    /// Удаления с сервера в текущем окне: (начало окна, мс; сколько файлов). Сервер
+    /// сам решает, сколько tombstone'ов отдать за раз, — порог считается по окну, а
+    /// не по пачке, иначе его обошли бы пачками по 49.
+    pub remote_trash: (i64, usize),
     /// Проверить содержимое (`UiCommand::VerifyContent`): ближайший полный обход
     /// хэширует все файлы, не доверяя размеру и mtime.
     pub verify_content: bool,
@@ -289,6 +297,8 @@ impl State {
             blocked: None,
             paused: None,
             allow_deletes: false,
+            allow_remote_deletes: false,
+            remote_trash: (0, 0),
             verify_content: false,
             racy: BTreeSet::new(),
             server_state: None,

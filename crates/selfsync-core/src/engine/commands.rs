@@ -465,6 +465,7 @@ async fn exec(cx: &Ctx, cmd: UiCommand) -> SyncResult<UiResult> {
         UiCommand::AllowDeletes => {
             cx.with_mut(|s| {
                 s.allow_deletes = true;
+                s.allow_remote_deletes = true;
                 if s.blocked.as_deref() == Some("mass_delete") {
                     s.blocked = None;
                 }

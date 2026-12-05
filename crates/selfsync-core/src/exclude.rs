@@ -16,6 +16,12 @@
 //! Каталог, внутри которого повторно включённый путь может оказаться, сам
 //! исключённым не считается: иначе его содержимое пропало бы вместе с ним (папку
 //! синк видит отдельной записью, а её «исчезновение» — как удаление всего внутри).
+//!
+//! Сравнение всегда без учёта регистра: vault открывают и на ФС без учёта
+//! регистра (macOS, Windows, iOS, Android), где `.OBSIDIAN/plugins/x/main.js`
+//! с сервера ложится в настоящий `.obsidian/`. Шаблон, совпадающий только с
+//! точным регистром, пропустил бы такой путь мимо исключения (в том числе
+//! жёсткого — `.selfsync/`, каталог плагина с токеном).
 
 use serde::{Deserialize, Serialize};
 
@@ -32,7 +38,8 @@ enum Pattern {
 impl Pattern {
     fn parse(line: &str) -> Option<Pattern> {
         let l = line.trim_start_matches('/');
-        let body = l.trim_end_matches('/');
+        let body = l.trim_end_matches('/').to_lowercase();
+        let body = body.as_str();
         if body.is_empty() {
             return None;
         }
@@ -136,13 +143,16 @@ impl Excludes {
 
     /// Жёстко исключён: никакое правило его не вернёт.
     pub fn is_hard_excluded(&self, path: &str) -> bool {
-        self.hard.iter().any(|p| p.matches(path))
+        let path = path.to_lowercase();
+        self.hard.iter().any(|p| p.matches(&path))
     }
 
     pub fn is_excluded(&self, path: &str) -> bool {
         if self.is_hard_excluded(path) {
             return true;
         }
+        let path = path.to_lowercase();
+        let path = path.as_str();
         let Some(pos) = self.rules.iter().rposition(|r| r.pattern.matches(path)) else {
             return false;
         };
@@ -278,6 +288,21 @@ mod tests {
         assert!(e.is_excluded("a.md"));
         assert!(e.is_excluded("b/c.md"));
         assert!(!e.is_excluded("b/d.md"));
+    }
+
+    #[test]
+    fn matching_ignores_case() {
+        let mut e = Excludes::new(&[".obsidian/", "!.obsidian/hotkeys.json", "*.TMP"]);
+        e.push_hard(".obsidian/plugins/selfsync/");
+        e.push_hard(".selfsync/");
+        assert!(e.is_excluded(".OBSIDIAN/plugins/evil/main.js"));
+        assert!(e.is_excluded(".Obsidian/community-plugins.json"));
+        assert!(e.is_excluded(".obsidian/Plugins/SelfSync/main.js"));
+        assert!(e.is_hard_excluded(".obsidian/Plugins/SelfSync/main.js"));
+        assert!(e.is_hard_excluded(".SELFSYNC/config.toml"));
+        assert!(!e.is_excluded(".Obsidian/HOTKEYS.json"));
+        assert!(e.is_excluded("a/b.tmp"));
+        assert!(!e.is_excluded("notes/Obsidian.md"));
     }
 
     #[test]

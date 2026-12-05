@@ -164,12 +164,20 @@ async fn auth(State(st): State<AppState>, mut req: Request, next: Next) -> Respo
         .filter(|s| !s.is_empty());
     let found = st
         .server_db(move |c| {
-            if let Some(secs) = throttle::check_now(c, &keys)? {
-                return Err(ApiError::too_many(secs));
-            }
+            // Сначала токен, потом блокировка: действующий токен блокировка не
+            // останавливает. Иначе любой без токена, подбирая неверные с адреса,
+            // общего с настоящими устройствами (прокси без SELFSYNC_TRUSTED_PROXY,
+            // unix-сокет — ключ `auth:*`, NAT), отрезал бы их всех от синка.
+            // Перебору это не помогает: токен — 256 бит, а неверный во время
+            // блокировки по-прежнему получает 429.
             let dev = crate::db::server::authenticate(c, &token)?;
             match &dev {
-                None => throttle::fail_now(c, &keys)?,
+                None => {
+                    if let Some(secs) = throttle::check_now(c, &keys)? {
+                        return Err(ApiError::too_many(secs));
+                    }
+                    throttle::fail_now(c, &keys)?
+                }
                 Some(d) => {
                     if let Some(cl) = client.as_deref()
                         && cl != d.client

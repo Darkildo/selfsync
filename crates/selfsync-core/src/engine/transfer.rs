@@ -293,6 +293,27 @@ pub(crate) async fn fetch_small(cx: &Ctx, h: &Hash) -> SyncResult<Vec<u8>> {
     fetch_small_with(cx, h, cx.with(|s| s.keys.clone())).await
 }
 
+/// Открытый блоб там, где ждём зашифрованный. Флаг шифрования в заголовке
+/// приходит с сервера и ничем не заверен, а хэш блоба сервер выбирает сам: без
+/// этой проверки сервер мог бы подложить в зашифрованный vault любое содержимое
+/// под видом «открытого» блоба. Открытые блобы законны только в открытом vault'е
+/// (в том числе пока на этом устройстве идёт включение шифрования: режим индекса
+/// ещё открытый) и при чтении источника без ключей (`keys == None`: перезаливка
+/// открытых записей). В зашифрованном режиме записи с открытыми путями `decode`
+/// пропускает, так что открытый блоб под зашифрованным путём — всегда подлог.
+fn refuse_plaintext(cx: &Ctx, header: &BlobHeader, keys: Option<&VaultKeys>) -> SyncResult<()> {
+    if header.encrypted() || keys.is_none() {
+        return Ok(());
+    }
+    if !cx.with(|s| s.encrypted()) {
+        Ok(())
+    } else {
+        Err(SyncError::Corrupt(
+            "открытый блоб в зашифрованном vault'е".into(),
+        ))
+    }
+}
+
 /// То же с явными ключами (смена ключа: блобы прежнего поколения).
 pub(crate) async fn fetch_small_with(
     cx: &Ctx,
@@ -304,6 +325,7 @@ pub(crate) async fn fetch_small_with(
         return Err(SyncError::Corrupt("хэш скачанного блоба не совпал".into()));
     }
     let header = BlobHeader::parse(&data).map_err(|e| SyncError::Corrupt(e.to_string()))?;
+    refuse_plaintext(cx, &header, keys.as_ref())?;
     if header.encrypted() && keys.is_none() {
         return Err(SyncError::Paused("need_password".into()));
     }
@@ -400,6 +422,7 @@ async fn download_big(
             "размер блоба не сходится с заголовком".into(),
         ));
     }
+    refuse_plaintext(cx, &header, keys.as_ref())?;
     let prefix_len = usize::try_from(header.data_offset()).unwrap_or(0);
     if head.len() < prefix_len {
         return Err(SyncError::Corrupt("короткий заголовок".into()));

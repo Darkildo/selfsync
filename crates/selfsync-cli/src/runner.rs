@@ -320,6 +320,11 @@ fn notify_user(n: &Notice) {
              не отправлены. Если файлы пропали из-за сбоя (права, не подключён диск) — верните \
              их; если удалены намеренно — selfsync-cli run --allow-deletes"
         ),
+        Notice::RemoteMassDelete { count, total } => tracing::error!(
+            "сервер велел удалить {count} из {total} файлов этой папки: синк остановлен, ничего \
+             не удалено. Если это не ожидалось — проверьте сервер; если файлы удалены \
+             намеренно на другом устройстве — selfsync-cli run --allow-deletes"
+        ),
         // Победитель выбран по mtime, то есть по часам устройств.
         Notice::SettingsOverwritten {
             kept_local,

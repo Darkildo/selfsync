@@ -329,6 +329,7 @@ async fn apply_batch(cx: &Ctx, entries: Vec<pb::Entry>, full_listing: bool) -> S
     if unsaved > 0 {
         cx.save().await?;
     }
+    hold_remote_mass_delete(cx, &tombs, full_listing.then_some(&listed)).await?;
     for it in tombs {
         changed |= guard(cx, &it, apply_tombstone(cx, &it).await)?;
     }
@@ -832,6 +833,86 @@ async fn apply_tombstone(cx: &Ctx, it: &Item) -> SyncResult<bool> {
     );
     cx.notify(Notice::RestoredEdited { path: key.clone() });
     Ok(false)
+}
+
+/// Страховка от массового удаления по команде сервера — та же, что в полном
+/// обходе (`scan::mass_delete`), но для обратного направления: tombstone'ы пачки
+/// и записи, пропавшие из полного листинга, убирают чистые файлы в корзину без
+/// вопросов. Сбойный или взломанный сервер (пустой листинг, `purged_seq` больше
+/// курсора) иначе стёр бы vault на всех устройствах за один цикл. Срабатывает до
+/// применения удалений: курсор не сдвигается, пачка придёт снова после
+/// `UiCommand::AllowDeletes`.
+/// Окно, за которое складываются удаления с сервера для порога.
+const REMOTE_TRASH_WINDOW_MS: i64 = 10 * 60 * 1000;
+
+async fn hold_remote_mass_delete(
+    cx: &Ctx,
+    tombs: &[Item],
+    listed: Option<&BTreeSet<String>>,
+) -> SyncResult<()> {
+    let (doomed, total) = cx.with(|s| {
+        let live = |f: &FileState| f.local.is_some() && !f.folder && f.clean();
+        let mut doomed: BTreeSet<&str> = tombs
+            .iter()
+            .filter(|it| s.index.files.get(&it.key).is_some_and(live))
+            .map(|it| it.key.as_str())
+            .collect();
+        if let Some(listed) = listed {
+            doomed.extend(
+                s.index
+                    .files
+                    .iter()
+                    .filter(|(k, f)| {
+                        f.base_rev > 0 && f.server_path.is_none() && !listed.contains(*k) && live(*f)
+                    })
+                    .map(|(k, _)| k.as_str()),
+            );
+        }
+        let total = s
+            .index
+            .files
+            .values()
+            .filter(|f| f.local.is_some() && !f.folder)
+            .count();
+        (doomed.len(), total)
+    });
+    if doomed == 0 {
+        return Ok(());
+    }
+    let now = cx.now();
+    let earlier = cx.with_mut(|s| {
+        if now - s.remote_trash.0 > REMOTE_TRASH_WINDOW_MS {
+            s.remote_trash = (now, 0);
+        }
+        s.remote_trash.1
+    });
+    // Уже удалённые в этом окне считаются и в «было», и в «пропало».
+    let (gone, was) = (earlier + doomed, total + earlier);
+    if !super::scan::mass_delete(gone, was, was.saturating_sub(gone)) {
+        cx.with_mut(|s| s.remote_trash.1 += doomed);
+        return Ok(());
+    }
+    if cx.with_mut(|s| std::mem::take(&mut s.allow_remote_deletes)) {
+        cx.with_mut(|s| s.remote_trash = (now, 0));
+        cx.log(
+            LogLevel::Info,
+            format!("удаление с сервера {doomed} из {total} файлов подтверждено"),
+        );
+        return Ok(());
+    }
+    cx.save().await?;
+    cx.log(
+        LogLevel::Warn,
+        format!(
+            "сервер велел удалить {gone} из {was} файлов (за {} мин): удаления не применены, синк остановлен",
+            REMOTE_TRASH_WINDOW_MS / 60_000
+        ),
+    );
+    cx.notify(Notice::RemoteMassDelete {
+        count: u32::try_from(gone).unwrap_or(u32::MAX),
+        total: u32::try_from(was).unwrap_or(u32::MAX),
+    });
+    Err(SyncError::Blocked("mass_delete".into()))
 }
 
 /// После полной сверки: записей, известных индексу, на сервере больше нет совсем.
