@@ -208,7 +208,26 @@ async fn mass_delete_needs_allow_deletes() {
         runner::run(b.path(), &cb, allow).await.unwrap(),
         Outcome::Synced
     );
-    assert_eq!(sync(a.path(), &ca).await, Outcome::Synced);
+    // На другом устройстве все файлы удаляются по команде сервера — тоже только
+    // с подтверждения.
+    assert_eq!(
+        sync(a.path(), &ca).await,
+        Outcome::Blocked("mass_delete".into())
+    );
+    assert!(a.path().join("n/3.md").exists());
+    assert_eq!(
+        runner::run(
+            a.path(),
+            &ca,
+            Options {
+                allow_deletes: true,
+                ..once(None)
+            }
+        )
+        .await
+        .unwrap(),
+        Outcome::Synced
+    );
     assert!(!a.path().join("n/3.md").exists());
 }
 

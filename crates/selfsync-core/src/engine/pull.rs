@@ -863,7 +863,7 @@ async fn hold_remote_mass_delete(
                     .files
                     .iter()
                     .filter(|(k, f)| {
-                        f.base_rev > 0 && f.server_path.is_none() && !listed.contains(*k) && live(*f)
+                        f.base_rev > 0 && f.server_path.is_none() && !listed.contains(*k) && live(f)
                     })
                     .map(|(k, _)| k.as_str()),
             );
