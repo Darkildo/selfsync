@@ -13,6 +13,7 @@ use super::transfer::{
     PreparedBlob, Src, prepare_big, prepare_small, unchanged_since, upload_big, upload_small,
 };
 use super::types::{LogLevel, Notice};
+use crate::crypto::VaultKeys;
 use crate::hash::Hash;
 use crate::index::{FileState, LocalObs};
 use crate::merge::mergeable;
@@ -345,6 +346,29 @@ async fn prepare_put(
     }
 }
 
+/// Подписать переименование файла нечем: хэш его источника неизвестен.
+fn rename_hash_missing(cx: &Ctx, key: &str, from: &pb::Path, keys: Option<&VaultKeys>) -> bool {
+    keys.is_some()
+        && from.encrypted
+        && cx.with(|s| {
+            s.index
+                .files
+                .get(key)
+                .is_some_and(|f| !f.folder && f.base_blob.is_none())
+        })
+}
+
+/// Хэш источника переименования в ревизии `rev` — из его истории на сервере, если
+/// подпись ревизии сходится.
+async fn source_hash(cx: &Ctx, from: &pb::Path, rev: u64) -> SyncResult<Option<Hash>> {
+    let h = api::history(cx, from).await?;
+    Ok(h.revisions
+        .iter()
+        .find(|r| r.rev == rev && !r.deleted && !r.folder)
+        .filter(|r| cx.with(|s| super::tags::check_revision(s, from, r).is_ok()))
+        .and_then(|r| Hash::from_slice(&r.hash)))
+}
+
 async fn send_batch(cx: &Ctx, batch: Vec<Item>) -> SyncResult<()> {
     let keys = cx.with(|s| s.content_keys().map(|k| k.cloned()))?;
     let mut prepared: Vec<Prepared> = Vec::new();
@@ -369,19 +393,41 @@ async fn send_batch(cx: &Ctx, batch: Vec<Item>) -> SyncResult<()> {
                 })
             }),
         };
+        // Хэш источника переименования, найденный в истории (в индексе его нет).
+        let mut src_hash: Option<Hash> = None;
         let op = match &item {
             Item::Mkdir { key } => {
                 let path = cx.with(|s| s.encode_path(&vp(key)?))?;
-                pb::op::Kind::Mkdir(pb::Mkdir { path: Some(path) })
+                pb::op::Kind::Mkdir(pb::Mkdir {
+                    path: Some(path),
+                    tag: Vec::new(),
+                })
             }
             Item::Rename { key, from } => {
                 let (to_p, from_p) = cx.with(|s| {
                     Ok::<_, SyncError>((s.encode_path(&vp(key)?)?, s.encode_path(&vp(from)?)?))
                 })?;
+                // Подпись назначения включает хэш источника, а он здесь может быть
+                // неизвестен (сброс баз, конфликт переименования): взять его из
+                // истории источника. Не нашёлся — переименовать от ревизии 0: сервер
+                // ответит конфликтом, а resolve_rename уточнит ревизию.
+                let base_rev =
+                    if base_rev > 0 && rename_hash_missing(cx, key, &from_p, keys.as_ref()) {
+                        match source_hash(cx, &from_p, base_rev).await? {
+                            Some(h) => {
+                                src_hash = Some(h);
+                                base_rev
+                            }
+                            None => 0,
+                        }
+                    } else {
+                        base_rev
+                    };
                 pb::op::Kind::Rename(pb::Rename {
                     from: Some(from_p),
                     to: Some(to_p),
                     base_rev,
+                    ..Default::default()
                 })
             }
             Item::Delete { key } => {
@@ -392,6 +438,7 @@ async fn send_batch(cx: &Ctx, batch: Vec<Item>) -> SyncResult<()> {
                 pb::op::Kind::Delete(pb::Delete {
                     path: Some(path),
                     base_rev,
+                    tag: Vec::new(),
                 })
             }
             Item::Put { key } => {
@@ -400,13 +447,15 @@ async fn send_batch(cx: &Ctx, batch: Vec<Item>) -> SyncResult<()> {
                     continue;
                 };
                 let path = cx.with(|s| s.encode_path(&vp(key)?))?;
-                let op = pb::op::Kind::Put(pb::Put {
+                let mut op = pb::op::Kind::Put(pb::Put {
                     path: Some(path),
                     base_rev,
                     hash: b.hash.to_vec(),
                     size: b.len,
                     mtime,
+                    tag: Vec::new(),
                 });
+                super::tags::sign(keys.as_ref(), &mut op, None);
                 let h = b.hash;
                 blobs.push((key.clone(), b, obs));
                 prepared.push(Prepared {
@@ -418,6 +467,17 @@ async fn send_batch(cx: &Ctx, batch: Vec<Item>) -> SyncResult<()> {
                 continue;
             }
         };
+        let mut op = op;
+        let src = match &item {
+            Item::Rename { key, .. } => cx.with(|s| {
+                s.index.files.get(key).map(|f| super::tags::RenameSrc {
+                    folder: f.folder,
+                    hash: f.base_blob.or(src_hash),
+                })
+            }),
+            _ => None,
+        };
+        super::tags::sign(keys.as_ref(), &mut op, src);
         prepared.push(Prepared {
             item,
             op: pb::Op { kind: Some(op) },
@@ -663,6 +723,23 @@ async fn handle_result(cx: &Ctx, p: Prepared, r: pb::OpResult) -> SyncResult<()>
             let Some(e) = c.server else {
                 return Err(SyncError::Protocol("Conflict без записи".into()));
             };
+            let key = match &item {
+                Item::Put { key } | Item::Delete { key } | Item::Mkdir { key } => key,
+                Item::Rename { key, .. } => key,
+            };
+            // Запись из конфликта сливается с нашей — подменённую не брать. Не
+            // повторять, пока файл не изменится: сервер ответит тем же.
+            if let Err(b) = cx.with(|s| super::tags::check_entry(s, key, &e)) {
+                cx.with_mut(|s| {
+                    if let Some(f) = s.index.files.get_mut(key)
+                        && let Some(l) = f.local
+                    {
+                        f.rejected = Some(("tampered".into(), l.plain));
+                    }
+                });
+                super::tags::report(cx, vec![key.clone()], super::tags::why(b));
+                return Ok(());
+            }
             let remote = Remote::from_entry(cx, &e);
             match item {
                 Item::Put { key } => resolve_content(cx, &key, remote).await?,

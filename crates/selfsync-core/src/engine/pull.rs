@@ -171,7 +171,9 @@ pub(crate) async fn download_requested(cx: &Ctx) -> SyncResult<bool> {
             cx.with_mut(|s| s.index.skipped.remove(&key));
             continue;
         };
-        let Some(it) = decode(cx, vec![e]).pop() else {
+        let (mut items, bad) = decode(cx, vec![e]);
+        super::tags::report(cx, bad, "пропущенный по размеру файл");
+        let Some(it) = items.pop() else {
             continue;
         };
         changed |= guard(cx, &it, apply_file(cx, &it).await)?;
@@ -198,8 +200,11 @@ pub(crate) async fn download_requested(cx: &Ctx) -> SyncResult<bool> {
     Ok(changed)
 }
 
-fn decode(cx: &Ctx, entries: Vec<pb::Entry>) -> Vec<Item> {
+/// Записи → пути. Второе — пути, чьи записи сервер подменил (F19): они не
+/// применяются, но считаются «увиденными» — полная сверка не примет их за удалённые.
+fn decode(cx: &Ctx, entries: Vec<pb::Entry>) -> (Vec<Item>, Vec<String>) {
     let mut out: Vec<Item> = Vec::with_capacity(entries.len());
+    let mut bad: Vec<String> = Vec::new();
     let mut seen: BTreeSet<String> = BTreeSet::new();
     // Последняя запись пути побеждает (путь мог измениться между страницами).
     for e in entries.into_iter().rev() {
@@ -217,16 +222,29 @@ fn decode(cx: &Ctx, entries: Vec<pb::Entry>) -> Vec<Item> {
         if cx.with(|s| s.is_excluded(&key)) || !seen.insert(key.clone()) {
             continue;
         }
+        if let Err(b) = cx.with(|s| super::tags::check_entry(s, &key, &e)) {
+            cx.log(
+                LogLevel::Warn,
+                format!("{key}: запись seq {} — {}", e.seq, super::tags::why(b)),
+            );
+            bad.push(key);
+            continue;
+        }
         let r = Remote::from_entry(cx, &e);
         out.push(Item { key, e, r });
     }
     out.reverse();
-    out
+    (out, bad)
 }
 
 async fn apply_batch(cx: &Ctx, entries: Vec<pb::Entry>, full_listing: bool) -> SyncResult<bool> {
-    let items = decode(cx, entries);
-    let listed: BTreeSet<String> = items.iter().map(|i| i.key.clone()).collect();
+    let (items, bad) = decode(cx, entries);
+    let listed: BTreeSet<String> = items
+        .iter()
+        .map(|i| i.key.clone())
+        .chain(bad.iter().cloned())
+        .collect();
+    super::tags::report(cx, bad, "журнал изменений");
     cx.with_mut(|s| {
         if s.index.rebaselined {
             s.index.rebaseline_seen.extend(listed.iter().cloned());
@@ -537,7 +555,7 @@ async fn apply_file(cx: &Ctx, it: &Item) -> SyncResult<bool> {
         if let Some(existing) = other {
             hold(cx, it.e.seq);
             if let Some(path) = &it.e.path {
-                split_case(cx, key, path.clone(), r.rev, &existing).await?;
+                split_case(cx, key, path.clone(), r, &existing).await?;
             }
             return Ok(false);
         }
@@ -602,7 +620,7 @@ async fn apply_file(cx: &Ctx, it: &Item) -> SyncResult<bool> {
                     // Регистронезависимая ФС: это другой файл.
                     hold(cx, it.e.seq);
                     if let Some(path) = &it.e.path {
-                        split_case(cx, key, path.clone(), r.rev, &meta.path).await?;
+                        split_case(cx, key, path.clone(), r, &meta.path).await?;
                     }
                     return Ok(false);
                 }

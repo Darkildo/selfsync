@@ -231,6 +231,33 @@ pub(crate) async fn check_state(cx: &Ctx, vs: &pb::VaultState) -> SyncResult<()>
     }
 }
 
+/// Запись ключа требует подписей (формат 4): запомнить, с какого поколения. Если
+/// это уже известно, а запись без подписей — сервер вернул старую запись или
+/// подделал её, чтобы снять проверку: синк останавливается.
+fn note_tags(cx: &Ctx, record: &[u8]) -> SyncResult<()> {
+    let epoch = crypto::record_epoch(record).unwrap_or(1);
+    let from = cx.with(|s| s.index.tags_from);
+    if crypto::record_tags(record) {
+        if from == 0 {
+            cx.log(
+                LogLevel::Info,
+                format!("подписи записей обязательны с поколения ключа {epoch}"),
+            );
+            cx.with_mut(|s| s.index.tags_from = epoch);
+        }
+        return Ok(());
+    }
+    if from != 0 {
+        cx.log(
+            LogLevel::Error,
+            "запись ключа на сервере без обязательных подписей записей: сервер её подменил",
+        );
+        cx.notify(Notice::Tampered { paths: Vec::new() });
+        return Err(SyncError::Blocked("tampered_key_record".into()));
+    }
+    Ok(())
+}
+
 /// Сверяет ключ в памяти с записью на сервере (один раз).
 pub(crate) async fn verify_keys(cx: &Ctx) -> SyncResult<()> {
     if cx.with(|s| s.keys_verified || s.master.is_none()) {
@@ -240,6 +267,7 @@ pub(crate) async fn verify_keys(cx: &Ctx) -> SyncResult<()> {
     if vk.record.is_empty() {
         return Ok(());
     }
+    note_tags(cx, &vk.record)?;
     let recovery = crypto::has_recovery(&vk.record);
     cx.set_status(|st| st.recovery = recovery);
     let epoch = crypto::record_epoch(&vk.record).unwrap_or(1);
@@ -317,6 +345,7 @@ pub(crate) async fn unlock(cx: &Ctx, password: String, remember: bool) -> SyncRe
     }
     match crypto::open_master_key(&vk.record, &password) {
         Ok(master) => {
+            note_tags(cx, &vk.record)?;
             let epoch = crypto::record_epoch(&vk.record).unwrap_or(1);
             cx.with_mut(|s| {
                 s.record_epoch = epoch;
@@ -555,7 +584,10 @@ pub(crate) async fn rekey(cx: &Ctx, password: String, remember: bool) -> SyncRes
     }
     let vk = api::get_vault_key(cx).await?;
     let kdf = cx.with(|s| s.cfg.kdf);
-    let rk = match crypto::rekey(&vk.record, &password, kdf, cx.now()) {
+    // Новая запись требует подписей, если сервер их хранит (1.6): смена ключа и так
+    // перезаливает каждую запись — уже с подписью.
+    let tags = cx.with(|s| s.status.server_minor.unwrap_or(0)) >= selfsync_proto::MINOR_TAGS;
+    let rk = match crypto::rekey(&vk.record, &password, kdf, cx.now(), tags) {
         Ok(r) => r,
         Err(CryptoError::WrongPassword) => {
             cx.notify(Notice::WrongPassword);
@@ -591,6 +623,9 @@ pub(crate) async fn rekey(cx: &Ctx, password: String, remember: bool) -> SyncRes
     };
     let epoch = rk.epoch;
     let old_keys = rk.old.derive().with_epoch(epoch - 1);
+    if tags && cx.with(|s| s.index.tags_from) == 0 {
+        cx.with_mut(|s| s.index.tags_from = epoch);
+    }
     set_master(cx, rk.new, remember, true, epoch);
     cx.with_mut(|s| {
         s.verified_version = resp.version;
@@ -829,6 +864,17 @@ async fn upload_all(cx: &Ctx, src: Option<&VaultKeys>) -> SyncResult<bool> {
             let Some(vp) = vp else {
                 continue;
             };
+            // Перезалитое уходит под нашей подписью нового поколения: подменённый
+            // сервером источник закрепил бы подделку. Не продолжать.
+            if let Some(k) = src
+                && p.encrypted
+            {
+                let required = cx.with(|s| super::tags::required_for_epoch(s, path_epoch(p)));
+                if let Err(b) = super::tags::check_with(k, required, &e) {
+                    super::tags::report(cx, vec![vp.as_str().to_owned()], super::tags::why(b));
+                    return Err(SyncError::Blocked("tampered".into()));
+                }
+            }
             if e.deleted {
                 plain.remove(vp.as_str());
             } else {
@@ -874,11 +920,12 @@ async fn upload_all(cx: &Ctx, src: Option<&VaultKeys>) -> SyncResult<bool> {
                     mark_done(cx, k, e.seq);
                     continue;
                 }
-                ops.push(pb::Op {
-                    kind: Some(pb::op::Kind::Mkdir(pb::Mkdir {
-                        path: Some(enc_path),
-                    })),
+                let mut kind = pb::op::Kind::Mkdir(pb::Mkdir {
+                    path: Some(enc_path),
+                    tag: Vec::new(),
                 });
+                super::tags::sign(Some(&keys), &mut kind, None);
+                ops.push(pb::Op { kind: Some(kind) });
                 meta.push((k.clone(), e.seq));
                 continue;
             }
@@ -966,15 +1013,16 @@ async fn upload_all(cx: &Ctx, src: Option<&VaultKeys>) -> SyncResult<bool> {
             if b.data.is_some() && !api::blobs_missing(cx, &[b.hash]).await?.is_empty() {
                 super::transfer::upload_small(cx, &b).await?;
             }
-            ops.push(pb::Op {
-                kind: Some(pb::op::Kind::Put(pb::Put {
-                    path: Some(put_path),
-                    base_rev,
-                    hash: b.hash.to_vec(),
-                    size: b.len,
-                    mtime: e.mtime,
-                })),
+            let mut kind = pb::op::Kind::Put(pb::Put {
+                path: Some(put_path),
+                base_rev,
+                hash: b.hash.to_vec(),
+                size: b.len,
+                mtime: e.mtime,
+                tag: Vec::new(),
             });
+            super::tags::sign(Some(&keys), &mut kind, None);
+            ops.push(pb::Op { kind: Some(kind) });
             meta.push((k.clone(), e.seq));
         }
         if ops.is_empty() {

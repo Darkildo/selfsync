@@ -23,6 +23,7 @@ fn put(path: &str, base: u64, h: u8) -> pb::Op {
             hash: vec![h; 32],
             size: 10,
             mtime: 1,
+            ..Default::default()
         })),
     }
 }
@@ -32,6 +33,7 @@ fn del(path: &str, base: u64) -> pb::Op {
         kind: Some(pb::op::Kind::Delete(pb::Delete {
             path: Some(p(path)),
             base_rev: base,
+            ..Default::default()
         })),
     }
 }

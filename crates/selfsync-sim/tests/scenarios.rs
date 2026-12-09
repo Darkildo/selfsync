@@ -26,6 +26,7 @@ fn finish(w: &mut World) {
     }
     w.check_no_loss().unwrap();
     w.check_converged().unwrap();
+    w.check_no_tamper().unwrap();
 }
 
 /// Заметка из пяти строк; возвращает токен первой строки.
@@ -4385,4 +4386,290 @@ fn server_rewind_keeps_acknowledged_edit() {
             .values()
             .any(|d| String::from_utf8_lossy(d).contains(&edit))
     );
+}
+
+// ---------------------------------------------------------------------------
+// F19: подписи записей — злонамеренный сервер
+// ---------------------------------------------------------------------------
+
+/// Ключ строки пути `path` на сервере (текущее поколение ключа).
+fn server_key(w: &World, path: &str) -> Vec<u8> {
+    use selfsync_core::crypto;
+    let rec = record_of(w);
+    let k = crypto::open_master_key(&rec, PASSWORD)
+        .unwrap()
+        .derive()
+        .with_epoch(crypto::record_epoch(&rec).unwrap());
+    selfsync_core::path::canonical_encode(
+        &k.encrypt_path(&selfsync_core::path::VaultPath::parse(path).unwrap()),
+    )
+}
+
+/// Сервер переписывает строку пути: `set` — SQL-присваивания (`?1` — путь), строка
+/// получает новый seq и ревизию выше (устройства примут её за новую).
+fn tamper(w: &World, path: &str, set: &str) {
+    use selfsync_server::db::vault::{current_seq, set_meta_int};
+    let key = server_key(w, path);
+    let v = w.state.vault("sim").unwrap();
+    let c = v.pool.get().unwrap();
+    let seq = current_seq(&c).unwrap() + 1;
+    let n = c
+        .execute(
+            &format!("UPDATE files SET {set}, rev = rev + 1, seq = ?2 WHERE path = ?1"),
+            rusqlite::params![key, seq as i64],
+        )
+        .unwrap();
+    assert_eq!(n, 1, "строка {path}");
+    set_meta_int(&c, "seq", seq as i64).unwrap();
+}
+
+/// Vault с обязательными подписями: заметки, шифрование, смена ключа (запись
+/// формата 4). Возвращает содержимое файлов у всех устройств.
+fn tagged_vault(w: &mut World) -> std::collections::BTreeMap<String, Vec<u8>> {
+    for p in ["a.md", "b.md", "notes/c.md"] {
+        base_note(w, 0, p);
+    }
+    w.sync(0);
+    encrypt_all(w);
+    rekey(w, 0, 1);
+    finish(w);
+    assert!(selfsync_core::crypto::record_tags(&record_of(w)));
+    let snap = w.clients[0].fs.snapshot();
+    for c in 1..w.clients.len() {
+        assert_eq!(w.clients[c].fs.snapshot(), snap);
+    }
+    snap
+}
+
+fn tampered_paths(w: &World, c: usize) -> std::collections::BTreeSet<String> {
+    w.clients[c]
+        .notices
+        .iter()
+        .filter_map(|n| match n {
+            Notice::Tampered { paths } => Some(paths.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+fn sync_all(w: &mut World) {
+    for c in 0..w.clients.len() {
+        w.sync(c);
+    }
+}
+
+/// Сервер меняет содержимое двух файлов местами (каждый блоб сам по себе подлинный):
+/// ни одно устройство не принимает подмену и сообщает о ней.
+#[test]
+fn tag_server_swaps_content() {
+    let mut w = World::new(quiet(2));
+    let before = tagged_vault(&mut w);
+    let (ka, kb) = (server_key(&w, "a.md"), server_key(&w, "b.md"));
+    let v = w.state.vault("sim").unwrap();
+    let hash_of = |k: &[u8]| -> Vec<u8> {
+        v.pool
+            .get()
+            .unwrap()
+            .query_row("SELECT hash FROM files WHERE path = ?1", [k], |r| r.get(0))
+            .unwrap()
+    };
+    let (ha, hb) = (hash_of(&ka), hash_of(&kb));
+    tamper(&w, "a.md", &format!("hash = x'{}'", hex(&hb)));
+    tamper(&w, "b.md", &format!("hash = x'{}'", hex(&ha)));
+    sync_all(&mut w);
+    for c in 0..2 {
+        assert_eq!(w.clients[c].fs.snapshot(), before, "клиент {c}");
+        assert_eq!(
+            tampered_paths(&w, c),
+            ["a.md", "b.md"].map(String::from).into()
+        );
+    }
+    w.check_no_loss().unwrap();
+}
+
+/// Сервер выдаёт старую версию файла (подлинную, с её подписью) за новую.
+#[test]
+fn tag_server_rolls_back_file() {
+    let mut w = World::new(quiet(2));
+    tagged_vault(&mut w);
+    edit_line(&mut w, 0, "a.md", 1);
+    finish(&mut w);
+    let t = edit_line(&mut w, 0, "a.md", 2);
+    finish(&mut w);
+    let latest = w.clients[0].fs.snapshot()["a.md"].clone();
+    // Ревизия, предшествующая текущей, — подлинная запись со своей подписью.
+    let key = server_key(&w, "a.md");
+    let v = w.state.vault("sim").unwrap();
+    let (hash, tag, base): (Vec<u8>, Vec<u8>, i64) = v
+        .pool
+        .get()
+        .unwrap()
+        .query_row(
+            "SELECT hash, tag, base_rev FROM revisions WHERE path = ?1
+             ORDER BY rev DESC LIMIT 1 OFFSET 1",
+            [&key],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    tamper(
+        &w,
+        "a.md",
+        &format!(
+            "hash = x'{}', tag = x'{}', base_rev = {base}",
+            hex(&hash),
+            hex(&tag)
+        ),
+    );
+    sync_all(&mut w);
+    for c in 0..2 {
+        assert_eq!(w.clients[c].fs.snapshot()["a.md"], latest, "клиент {c}");
+        assert!(tampered_paths(&w, c).contains("a.md"));
+    }
+    assert!(tokens_in(&latest).contains(&t));
+}
+
+/// Поддельное удаление и снятая подпись не применяются.
+#[test]
+fn tag_server_forges_delete_and_strips_tag() {
+    let mut w = World::new(quiet(2));
+    let before = tagged_vault(&mut w);
+    tamper(&w, "a.md", "deleted = 1, hash = NULL, deleted_at = 1");
+    tamper(&w, "b.md", "tag = NULL");
+    sync_all(&mut w);
+    for c in 0..2 {
+        assert_eq!(w.clients[c].fs.snapshot(), before, "клиент {c}");
+        assert_eq!(
+            tampered_paths(&w, c),
+            ["a.md", "b.md"].map(String::from).into()
+        );
+    }
+}
+
+/// Запись ключа без требования подписей после того, как оно было: сервер снимает
+/// проверку — синк останавливается.
+#[test]
+fn tag_server_downgrades_key_record() {
+    use prost::Message;
+    let mut w = World::new(quiet(2));
+    tagged_vault(&mut w);
+    let v = w.state.vault("sim").unwrap();
+    let c = v.pool.get().unwrap();
+    let mut rec = selfsync_core::pb::VaultKeyRecord::decode(&record_of(&w)[..]).unwrap();
+    rec.format = selfsync_core::crypto::KEY_RECORD_FORMAT_EPOCH;
+    selfsync_server::db::vault::set_meta_blob(&c, "vault_key", &rec.encode_to_vec()).unwrap();
+    let ver = selfsync_server::db::vault::meta_int(&c, "vault_key_version")
+        .unwrap()
+        .unwrap();
+    selfsync_server::db::vault::set_meta_int(&c, "vault_key_version", ver + 1).unwrap();
+    drop(c);
+    w.sync(1);
+    assert_eq!(
+        blocked_reason(&w, 1).as_deref(),
+        Some("tampered_key_record")
+    );
+}
+
+/// Подменённая ревизия в истории не восстанавливается.
+#[test]
+fn tag_server_tampers_history() {
+    use selfsync_core::engine::{UiCommand, UiResult};
+    let mut w = World::new(quiet(1));
+    tagged_vault(&mut w);
+    edit_line(&mut w, 0, "a.md", 1);
+    finish(&mut w);
+    let (ka, kb) = (server_key(&w, "a.md"), server_key(&w, "b.md"));
+    let v = w.state.vault("sim").unwrap();
+    let c = v.pool.get().unwrap();
+    let other: Vec<u8> = c
+        .query_row("SELECT hash FROM files WHERE path = ?1", [&kb], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let rev: i64 = c
+        .query_row(
+            "SELECT MIN(rev) FROM revisions WHERE path = ?1 AND hash IS NOT NULL",
+            [&ka],
+            |r| r.get(0),
+        )
+        .unwrap();
+    c.execute(
+        "UPDATE revisions SET hash = ?3 WHERE path = ?1 AND rev = ?2",
+        rusqlite::params![ka, rev, other],
+    )
+    .unwrap();
+    drop(c);
+    let before = w.clients[0].fs.snapshot();
+    let r = ui_result(
+        &mut w,
+        0,
+        7,
+        UiCommand::RestoreRevision {
+            path: "a.md".into(),
+            rev: rev as u64,
+        },
+    );
+    assert!(
+        matches!(&r, UiResult::Error { code, .. } if code == "tampered"),
+        "{r:?}"
+    );
+    assert_eq!(w.clients[0].fs.snapshot(), before);
+    let h = ui_result(
+        &mut w,
+        0,
+        8,
+        UiCommand::History {
+            path: "a.md".into(),
+        },
+    );
+    match h {
+        UiResult::History { revisions } => {
+            assert!(
+                revisions.iter().all(|r| r.rev != rev as u64),
+                "подменённая скрыта"
+            )
+        }
+        o => panic!("{o:?}"),
+    }
+    assert!(tampered_paths(&w, 0).contains("a.md"));
+}
+
+/// Vault без смены ключа (запись формата 1): подписи пишутся, но запись без подписи
+/// (старый клиент, старый сервер) принимается; подпись, если есть, проверяется.
+#[test]
+fn tag_optional_in_old_vault() {
+    let mut w = World::new(quiet(2));
+    for p in ["a.md", "b.md"] {
+        base_note(&mut w, 0, p);
+    }
+    w.sync(0);
+    encrypt_all(&mut w);
+    assert!(!selfsync_core::crypto::record_tags(&record_of(&w)));
+    let v = w.state.vault("sim").unwrap();
+    let tagged: i64 = v
+        .pool
+        .get()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM files WHERE tag IS NOT NULL AND deleted = 0",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(tagged >= 2, "новый клиент подписывает и без требования");
+    let t = edit_line(&mut w, 0, "a.md", 1);
+    finish(&mut w);
+    // Как от старого клиента: та же запись без подписи — принимается.
+    tamper(&w, "a.md", "tag = NULL");
+    sync_all(&mut w);
+    assert!(tampered_paths(&w, 1).is_empty());
+    // Подпись есть, но не сходится — нет.
+    tamper(&w, "b.md", "base_rev = base_rev + 7");
+    sync_all(&mut w);
+    assert!(tampered_paths(&w, 1).contains("b.md"));
+    assert!(tokens_in(&w.clients[1].fs.snapshot()["a.md"]).contains(&t));
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
 }

@@ -62,6 +62,8 @@ export const en = {
   "remoteMassDelete.confirm": "Move {count} files to the trash on this device, as the server asks? Only do this if they were deleted on purpose on another device.",
   "notice.settingsOverwritten": "Settings were changed both here and on another device: {paths}. The later version was kept (by device clocks); the other one is in the trash or in the file's history on the server.",
   "notice.linksSkipped": "Symbolic links are not synced — nothing inside them is downloaded, deleted or uploaded: {paths}",
+  "notice.tampered": "The server returned altered entries — they were not applied, this device keeps its own versions: {paths}. Your server may be faulty or compromised.",
+  "notice.tamperedKey": "The server altered the encryption key record to switch off entry signatures — sync stopped. Your server may be faulty or compromised.",
   "notice.verifyContent": "Checking the contents of all files: edits that kept the file size and modification time will be synced",
   "notice.error": "Sync: {message}",
   "notice.engineStopped": "selfsync: the sync engine failed {n} times in a row and was stopped. Run “{cmd}” to try again; the details are in the sync log.",

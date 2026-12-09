@@ -107,6 +107,13 @@ pub fn read_only_minor() -> u32 {
     selfsync_core::proto::MINOR_READ_ONLY
 }
 
+/// Минорная версия протокола, с которой сервер хранит подписи записей: смена ключа с
+/// таким сервером делает их обязательными (запись ключа формата 4).
+#[wasm_bindgen(js_name = tagsMinor)]
+pub fn tags_minor() -> u32 {
+    selfsync_core::proto::MINOR_TAGS
+}
+
 /// Клиент устройства (`plugin/0.3.0`) старее `min`; пустой или неразборчивый — тоже.
 /// Минорная версия протокола, с которой сервер стирает старые версии файла.
 #[wasm_bindgen(js_name = quotaMinor)]

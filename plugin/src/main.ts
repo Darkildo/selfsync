@@ -575,7 +575,7 @@ export default class SelfsyncPlugin extends Plugin {
       this.migrationNotice?.hide();
       this.migrationNotice = undefined;
     }
-    const sticky = n.kind === "conflict" || n.kind === "wrongPassword" || n.kind === "massDelete" || n.kind === "remoteMassDelete";
+    const sticky = n.kind === "conflict" || n.kind === "wrongPassword" || n.kind === "massDelete" || n.kind === "remoteMassDelete" || n.kind === "tampered";
     const shown = new Notice(text, sticky ? 0 : 8000);
     if (n.kind === "conflict") shown.messageEl.onClickEvent(() => new ConflictsModal(this.app, this).open());
     if (n.kind === "massDelete") shown.messageEl.onClickEvent(() => void this.allowDeletes(t("massDelete.confirm", { count: n.count }), t("massDelete.action")));

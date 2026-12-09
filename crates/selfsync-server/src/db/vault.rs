@@ -116,7 +116,22 @@ CREATE TABLE purged_revisions (
 CREATE INDEX purged_files_hash ON purged_files(hash) WHERE hash IS NOT NULL;
 CREATE INDEX purged_revisions_hash ON purged_revisions(hash) WHERE hash IS NOT NULL;
 ",
+    "
+-- Подписи записей (протокол 1.6): клиент подписывает запись ключом vault'а, сервер
+-- хранит подпись и базу ревизии как есть и отдаёт обратно.
+ALTER TABLE files ADD COLUMN tag BLOB;
+ALTER TABLE files ADD COLUMN base_rev INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE revisions ADD COLUMN tag BLOB;
+ALTER TABLE revisions ADD COLUMN base_rev INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE purged_files ADD COLUMN tag BLOB;
+ALTER TABLE purged_files ADD COLUMN base_rev INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE purged_revisions ADD COLUMN tag BLOB;
+ALTER TABLE purged_revisions ADD COLUMN base_rev INTEGER NOT NULL DEFAULT 0;
+",
 ];
+
+/// Наибольшая подпись записи, байт.
+pub const MAX_TAG: usize = 32;
 
 pub fn migrate_vault(c: &mut Connection) -> rusqlite::Result<()> {
     migrate(c, MIGRATIONS)
@@ -331,9 +346,13 @@ pub struct FileRow {
     pub renamed_from: Option<Vec<u8>>,
     pub renamed_to: Option<Vec<u8>>,
     pub updated_by: u32,
+    /// Подпись записи клиентом (протокол 1.6); сервер её не читает.
+    pub tag: Option<Vec<u8>>,
+    /// Ревизия, от которой клиент сделал запись (входит в подпись).
+    pub base_rev: u64,
 }
 
-const FILE_COLS: &str = "path, rev, seq, hash, size, mtime, deleted, deleted_at, folder, renamed_from, renamed_to, updated_by";
+const FILE_COLS: &str = "path, rev, seq, hash, size, mtime, deleted, deleted_at, folder, renamed_from, renamed_to, updated_by, tag, base_rev";
 
 fn file_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<FileRow> {
     Ok(FileRow {
@@ -349,6 +368,8 @@ fn file_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<FileRow> {
         renamed_from: r.get(9)?,
         renamed_to: r.get(10)?,
         updated_by: u32::try_from(r.get::<_, i64>(11)?).unwrap_or(0),
+        tag: r.get(12)?,
+        base_rev: u(r.get(13)?),
     })
 }
 
@@ -376,6 +397,8 @@ impl FileRow {
             updated_by: self.updated_by,
             deleted_at: self.deleted_at.unwrap_or(0),
             renamed_to: self.renamed_to.as_deref().map(decode_path),
+            tag: self.tag.clone().unwrap_or_default(),
+            base_rev: self.base_rev,
         }
     }
 
@@ -394,6 +417,8 @@ impl FileRow {
             renamed_from: None,
             renamed_to: None,
             updated_by: 0,
+            tag: None,
+            base_rev: 0,
         }
     }
 }
@@ -406,12 +431,12 @@ pub fn get_file(c: &Connection, path: &[u8]) -> rusqlite::Result<Option<FileRow>
 
 fn upsert_file(tx: &Transaction<'_>, f: &FileRow) -> rusqlite::Result<()> {
     tx.prepare_cached(&format!(
-        "INSERT INTO files ({FILE_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+        "INSERT INTO files ({FILE_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
          ON CONFLICT(path) DO UPDATE SET rev = excluded.rev, seq = excluded.seq, hash = excluded.hash,
            size = excluded.size, mtime = excluded.mtime, deleted = excluded.deleted,
            deleted_at = excluded.deleted_at, folder = excluded.folder,
            renamed_from = excluded.renamed_from, renamed_to = excluded.renamed_to,
-           updated_by = excluded.updated_by"
+           updated_by = excluded.updated_by, tag = excluded.tag, base_rev = excluded.base_rev"
     ))?
     .execute(params![
         f.path,
@@ -426,6 +451,8 @@ fn upsert_file(tx: &Transaction<'_>, f: &FileRow) -> rusqlite::Result<()> {
         f.renamed_from,
         f.renamed_to,
         i64::from(f.updated_by),
+        f.tag,
+        i(f.base_rev),
     ])?;
     Ok(())
 }
@@ -433,8 +460,9 @@ fn upsert_file(tx: &Transaction<'_>, f: &FileRow) -> rusqlite::Result<()> {
 fn insert_revision(tx: &Transaction<'_>, f: &FileRow, now: i64) -> rusqlite::Result<()> {
     tx.prepare_cached(
         "INSERT OR REPLACE INTO revisions
-         (path, rev, hash, size, mtime, seq, updated_by, deleted, folder, renamed_from, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+         (path, rev, hash, size, mtime, seq, updated_by, deleted, folder, renamed_from, created_at,
+          tag, base_rev)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
     )?
     .execute(params![
         f.path,
@@ -448,6 +476,8 @@ fn insert_revision(tx: &Transaction<'_>, f: &FileRow, now: i64) -> rusqlite::Res
         i64::from(f.folder),
         f.renamed_from,
         now,
+        f.tag,
+        i(f.base_rev),
     ])?;
     Ok(())
 }
@@ -501,6 +531,20 @@ fn conflict(row: &FileRow, at_destination: bool) -> pb::OpResult {
             at_destination,
         })),
     }
+}
+
+/// Подпись длиннее [`MAX_TAG`] — отказ операции.
+fn bad_tag(tags: &[&Vec<u8>]) -> Option<pb::OpResult> {
+    tags.iter().any(|t| t.len() > MAX_TAG).then(|| {
+        rejected(
+            "bad_tag",
+            format!("подпись записи — не больше {MAX_TAG} байт"),
+        )
+    })
+}
+
+fn tag_of(t: &[u8]) -> Option<Vec<u8>> {
+    (!t.is_empty()).then(|| t.to_vec())
 }
 
 fn missing_blob() -> pb::OpResult {
@@ -622,6 +666,9 @@ fn op_put(
     let Some(hash) = Hash::from_slice(&p.hash) else {
         return Ok(rejected("bad_hash", "хэш должен быть 32 байта"));
     };
+    if let Some(r) = bad_tag(&[&p.tag]) {
+        return Ok(r);
+    }
     if p.size > ctx.max_blob_size {
         return Ok(rejected("too_large", "файл больше лимита сервера"));
     }
@@ -662,6 +709,8 @@ fn op_put(
         renamed_from: None,
         renamed_to: None,
         updated_by: ctx.device,
+        tag: tag_of(&p.tag),
+        base_rev: p.base_rev,
     };
     upsert_file(tx, &f)?;
     insert_revision(tx, &f, ctx.now)?;
@@ -687,6 +736,9 @@ fn op_delete(
         Ok(k) => k,
         Err(r) => return Ok(r),
     };
+    if let Some(r) = bad_tag(&[&d.tag]) {
+        return Ok(r);
+    }
     let row = get_file(tx, &key)?;
     let Some(row) = row.filter(FileRow::is_live) else {
         // Уже tombstone или пути не было: повтор удаления — no-op.
@@ -711,6 +763,8 @@ fn op_delete(
         renamed_from: None,
         renamed_to: None,
         updated_by: ctx.device,
+        tag: tag_of(&d.tag),
+        base_rev: d.base_rev,
         ..row
     };
     upsert_file(tx, &f)?;
@@ -744,6 +798,9 @@ fn op_rename(
             "rename_same_path",
             "источник совпадает с назначением",
         ));
+    }
+    if let Some(res) = bad_tag(&[&r.tag, &r.from_tag]) {
+        return Ok(res);
     }
     let src = get_file(tx, &from)?;
     let dst = get_file(tx, &to)?;
@@ -785,6 +842,8 @@ fn op_rename(
         renamed_from: Some(from.clone()),
         renamed_to: None,
         updated_by: ctx.device,
+        tag: tag_of(&r.tag),
+        base_rev: r.base_rev,
     };
     upsert_file(tx, &moved)?;
     insert_revision(tx, &moved, ctx.now)?;
@@ -799,6 +858,8 @@ fn op_rename(
         renamed_from: None,
         renamed_to: Some(to),
         updated_by: ctx.device,
+        tag: tag_of(&r.from_tag),
+        base_rev: r.base_rev,
         ..src
     };
     upsert_file(tx, &tomb)?;
@@ -817,6 +878,9 @@ fn op_mkdir(
         Ok(k) => k,
         Err(r) => return Ok(r),
     };
+    if let Some(r) = bad_tag(&[&m.tag]) {
+        return Ok(r);
+    }
     let row = get_file(tx, &key)?;
     if let Some(r) = &row
         && r.is_live()
@@ -841,6 +905,8 @@ fn op_mkdir(
         renamed_from: None,
         renamed_to: None,
         updated_by: ctx.device,
+        tag: tag_of(&m.tag),
+        base_rev: 0,
     };
     upsert_file(tx, &f)?;
     insert_revision(tx, &f, ctx.now)?;
@@ -884,13 +950,15 @@ fn revision(r: &rusqlite::Row<'_>) -> rusqlite::Result<pb::Revision> {
         folder: r.get::<_, i64>(7)? != 0,
         renamed_from: rf.as_deref().map(decode_path),
         plain_size: None,
+        tag: r.get::<_, Option<Vec<u8>>>(9)?.unwrap_or_default(),
+        base_rev: u(r.get(10)?),
     })
 }
 
 /// История файла, от новых ревизий к старым.
 pub fn history(c: &Connection, path: &[u8]) -> rusqlite::Result<Vec<pb::Revision>> {
     let mut st = c.prepare_cached(
-        "SELECT rev, hash, size, mtime, seq, updated_by, deleted, folder, renamed_from
+        "SELECT rev, hash, size, mtime, seq, updated_by, deleted, folder, renamed_from, tag, base_rev
          FROM revisions WHERE path = ?1 ORDER BY rev DESC",
     )?;
     let rows = st.query_map(params![path], revision)?;
@@ -906,7 +974,7 @@ pub fn deleted(c: &Connection, now: i64) -> rusqlite::Result<Vec<pb::DeletedItem
     ))?;
     let rows: Vec<FileRow> = st.query_map([], file_row)?.collect::<Result<_, _>>()?;
     let mut last = c.prepare_cached(
-        "SELECT rev, hash, size, mtime, seq, updated_by, deleted, folder, renamed_from
+        "SELECT rev, hash, size, mtime, seq, updated_by, deleted, folder, renamed_from, tag, base_rev
          FROM revisions WHERE path = ?1 AND deleted = 0 AND hash IS NOT NULL ORDER BY rev DESC LIMIT 1",
     )?;
     let mut out = Vec::with_capacity(rows.len());
@@ -936,8 +1004,7 @@ fn path_hashes(tx: &Connection, path: &[u8]) -> rusqlite::Result<Vec<Vec<u8>>> {
 // Отложенное стирание
 // ---------------------------------------------------------------------------
 
-const REV_COLS: &str =
-    "path, rev, hash, size, mtime, seq, updated_by, deleted, folder, renamed_from, created_at";
+const REV_COLS: &str = "path, rev, hash, size, mtime, seq, updated_by, deleted, folder, renamed_from, created_at, tag, base_rev";
 
 /// Окончательное удаление не сразу: строки — в карантин (`purges`), блобы остаются
 /// на диске до конца срока. `None` там, где принимается `Option<&Quarantine>`, —
@@ -1579,6 +1646,7 @@ mod tests {
                 hash: vec![h; 32],
                 size: 10,
                 mtime: 1,
+                ..Default::default()
             })),
         }
     }
@@ -1588,6 +1656,7 @@ mod tests {
             kind: Some(pb::op::Kind::Delete(pb::Delete {
                 path: Some(p(path)),
                 base_rev: base,
+                ..Default::default()
             })),
         }
     }
@@ -1598,6 +1667,7 @@ mod tests {
                 from: Some(p(from)),
                 to: Some(p(to)),
                 base_rev: base,
+                ..Default::default()
             })),
         }
     }
@@ -1798,6 +1868,7 @@ mod tests {
                 hash: vec![1; 32],
                 size: 1,
                 mtime: 0,
+                ..Default::default()
             })),
         };
         match &run(&mut c, vec![nfd])[0] {
@@ -1811,6 +1882,7 @@ mod tests {
                     encrypted: false,
                     key_epoch: 0,
                 }),
+                ..Default::default()
             })),
         };
         assert!(matches!(run(&mut c, vec![dots])[0], R::Rejected(_)));
@@ -1821,7 +1893,10 @@ mod tests {
     fn folders() {
         let mut c = db();
         let mk = |s: &str| pb::Op {
-            kind: Some(pb::op::Kind::Mkdir(pb::Mkdir { path: Some(p(s)) })),
+            kind: Some(pb::op::Kind::Mkdir(pb::Mkdir {
+                path: Some(p(s)),
+                ..Default::default()
+            })),
         };
         assert!(matches!(
             run(&mut c, vec![mk("dir")])[0],
@@ -1889,6 +1964,7 @@ mod tests {
                 hash: vec![h; 32],
                 size: 1,
                 mtime: 0,
+                ..Default::default()
             })),
         }
     }
@@ -2119,6 +2195,7 @@ mod tests {
                 kind: Some(pb::op::Kind::Delete(pb::Delete {
                     path: Some(canonical_decode(&k).unwrap()),
                     base_rev: rev,
+                    ..Default::default()
                 })),
             }],
         );

@@ -186,6 +186,7 @@ pub fn put_op(path: &str, base_rev: u64, hash: Hash, size: u64) -> pb::Op {
             hash: hash.to_vec(),
             size,
             mtime: 1,
+            ..Default::default()
         })),
     }
 }
@@ -195,6 +196,7 @@ pub fn del_op(path: &str, base_rev: u64) -> pb::Op {
         kind: Some(pb::op::Kind::Delete(pb::Delete {
             path: Some(p(path)),
             base_rev,
+            ..Default::default()
         })),
     }
 }
@@ -205,6 +207,7 @@ pub fn ren_op(from: &str, to: &str, base_rev: u64) -> pb::Op {
             from: Some(p(from)),
             to: Some(p(to)),
             base_rev,
+            ..Default::default()
         })),
     }
 }

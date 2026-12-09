@@ -2,7 +2,7 @@
 
 import { type App, Notice, PluginSettingTab, Setting, type SettingDefinitionItem } from "obsidian";
 
-import { clientOlderThan, readOnlyMinor } from "../pkg/selfsync_wasm.js";
+import { clientOlderThan, readOnlyMinor, tagsMinor } from "../pkg/selfsync_wasm.js";
 import { buildRules, type ConfigSync, DEFAULT_CONFIG_SYNC, type Preset, PRESETS } from "./configsync.ts";
 import { formatDateTime, quotaText, storageText, t } from "./i18n.ts";
 import type SelfsyncPlugin from "./main.ts";
@@ -52,6 +52,9 @@ export const DEFAULT_SETTINGS: Settings = {
 const RECOVERY_MIN = "0.2.1";
 /** Первая версия, которая понимает смену ключа (поколения ключа, запись формата 3). */
 const REKEY_MIN = "0.3.0";
+/** Первая версия, которая открывает запись ключа формата 4 (подписи записей): её
+ *  пишет смена ключа на сервере, который хранит подписи. */
+const TAGS_MIN = "0.11.0";
 
 /** Текст ошибки команды: известные коды — локализованно. */
 function errorText(r: { code: string; message: string }): string {
@@ -580,7 +583,8 @@ export class SelfsyncSettingTab extends PluginSettingTab {
     const runner = this.plugin.runner;
     if (!runner) return;
     if (!(await confirm(this.app, t("rekey.confirm"), t("rekey.button")))) return;
-    if (!(await this.confirmOldDevices(REKEY_MIN))) return;
+    const minor = runner.status().serverMinor ?? 0;
+    if (!(await this.confirmOldDevices(minor >= tagsMinor() ? TAGS_MIN : REKEY_MIN))) return;
     new PasswordModal(this.app, { title: t("rekey.title"), desc: t("rekey.desc"), submit: t("rekey.button"), showStrength: false }, (r) => {
       void runner.command({ type: "rekey", password: r.password, remember: r.remember }).then((res) => {
         new Notice(res.type === "error" ? errorText(res) : t("rekey.started"));
