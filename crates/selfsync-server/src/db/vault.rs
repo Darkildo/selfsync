@@ -1264,8 +1264,18 @@ pub fn recount_quarantine(c: &Connection, size: &dyn Fn(&[u8]) -> u64) -> rusqli
     Ok(total)
 }
 
-/// Байты карантина (их квота не считает).
+/// Байты карантина (их квота не считает). База, открытая без миграций (только
+/// чтение — админка, квота аккаунта по чужим vault'ам), может быть ещё без таблицы
+/// карантина: тогда он пуст.
 pub fn quarantine_bytes(c: &Connection) -> rusqlite::Result<u64> {
+    let has: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'purges')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has {
+        return Ok(0);
+    }
     let n: i64 = c.query_row("SELECT COALESCE(SUM(bytes), 0) FROM purges", [], |r| {
         r.get(0)
     })?;
@@ -2271,5 +2281,15 @@ mod tests {
         let (n, _) = sweep(&mut c, far + DAY_MS, grace).unwrap();
         assert_eq!(n, 0, "свежее окно хранения");
         assert!(get_file(&c, &key("a.md")).unwrap().unwrap().deleted);
+    }
+
+    /// База, открытая без миграций (схема до карантина), — карантин пуст, а не
+    /// ошибка: так её читают админка облака и квота аккаунта по чужим vault'ам.
+    #[test]
+    fn quarantine_bytes_without_table() {
+        let mut c = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut c, &MIGRATIONS[..2]).unwrap();
+        assert_eq!(quarantine_bytes(&c).unwrap(), 0);
+        assert_eq!(crate::quota::usage(&c).unwrap(), 0);
     }
 }
