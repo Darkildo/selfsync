@@ -1419,6 +1419,21 @@ impl World {
         }
     }
 
+    /// Честный сервер не подменяет записи: ни одного уведомления о подмене (F19).
+    /// Иначе подпись вычисляется не из того, что сервер потом отдаёт.
+    pub fn check_no_tamper(&self) -> Result<(), String> {
+        for (i, cl) in self.clients.iter().enumerate() {
+            if let Some(n) = cl
+                .notices
+                .iter()
+                .find(|n| matches!(n, Notice::Tampered { .. }))
+            {
+                return Err(format!("клиент {i}: подмена на честном сервере: {n:?}"));
+            }
+        }
+        Ok(())
+    }
+
     /// Сходимость: все клиенты видят одно и то же, и это совпадает с сервером.
     pub fn check_converged(&self) -> Result<(), String> {
         let server = self.server_files();
@@ -1485,7 +1500,8 @@ pub fn run_seed(cfg: SimConfig) -> Result<(), String> {
     let settled = w.settle();
     let res = settled
         .and_then(|()| w.check_no_loss())
-        .and_then(|()| w.check_converged());
+        .and_then(|()| w.check_converged())
+        .and_then(|()| w.check_no_tamper());
     res.map_err(|e| {
         format!(
             "seed {}: {e}\n--- конфигурация: {cfg:?}\n--- последние события:\n{}",

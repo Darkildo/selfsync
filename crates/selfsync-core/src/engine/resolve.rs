@@ -725,7 +725,7 @@ pub(crate) async fn resolve_delete(cx: &Ctx, key: &str, r: Remote) -> SyncResult
                 let server = cx.with(|s| {
                     s.encode_path(&VaultPath::parse(key).map_err(|e| SyncError::Io(e.to_string()))?)
                 })?;
-                if split_case(cx, key, server, r.rev, &existing).await? {
+                if split_case(cx, key, server, &r, &existing).await? {
                     cx.with_mut(|s| {
                         if s.index.files.get(key).is_some_and(|f| f.local.is_none()) {
                             s.index.files.remove(key);
@@ -841,9 +841,10 @@ pub(crate) async fn split_case(
     cx: &Ctx,
     key: &str,
     server: pb::Path,
-    rev: u64,
+    r: &Remote,
     existing: &str,
 ) -> SyncResult<bool> {
+    let rev = r.rev;
     let label = {
         let (date, _) = stamp(cx.now(), cx.with(|s| s.cfg.tz_offset_min));
         format!("case {} {date}", cx.with(|s| s.cfg.device_name.clone()))
@@ -852,17 +853,22 @@ pub(crate) async fn split_case(
     let to = cx.with(|s| {
         s.encode_path(&VaultPath::parse(&copy).map_err(|e| SyncError::Io(e.to_string()))?)
     })?;
-    let resp = super::api::ops(
-        cx,
-        vec![pb::Op {
-            kind: Some(pb::op::Kind::Rename(pb::Rename {
-                from: Some(server),
-                to: Some(to),
-                base_rev: rev,
-            })),
-        }],
-    )
-    .await?;
+    let mut kind = pb::op::Kind::Rename(pb::Rename {
+        from: Some(server),
+        to: Some(to),
+        base_rev: rev,
+        ..Default::default()
+    });
+    let keys = cx.with(|s| s.content_keys().map(|k| k.cloned()))?;
+    super::tags::sign(
+        keys.as_ref(),
+        &mut kind,
+        Some(super::tags::RenameSrc {
+            folder: r.folder,
+            hash: r.hash,
+        }),
+    );
+    let resp = super::api::ops(cx, vec![pb::Op { kind: Some(kind) }]).await?;
     let applied = matches!(
         resp.results.first().and_then(|r| r.result.as_ref()),
         Some(pb::op_result::Result::Applied(_))

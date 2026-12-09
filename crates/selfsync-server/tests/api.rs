@@ -1070,6 +1070,7 @@ async fn vault_key_versioning_and_migration_purge() {
                     hash: h.to_vec(),
                     size: 10,
                     mtime: 0,
+                    ..Default::default()
                 })),
             }],
         )
@@ -1656,6 +1657,7 @@ async fn rekey_epochs_and_purge() {
             hash: h.to_vec(),
             size: 4,
             mtime: 0,
+            ..Default::default()
         })),
     };
     let code = |r: &pb::OpResult| match &r.result {
@@ -2152,4 +2154,104 @@ async fn join_handoff_source_cancel() {
         "no_handoff"
     );
     assert_eq!(cancel(&laptop, &code).await.error().code, "code_invalid");
+}
+
+/// Подписи записей (протокол 1.6): сервер хранит `tag` и `base_rev` каждой операции
+/// как есть и отдаёт их в дельте и истории; подпись длиннее 32 байт — отказ.
+#[tokio::test]
+async fn entry_tags_stored_and_returned() {
+    let s = TestServer::new();
+    let t = s.token("notes", "a");
+    let (h, _) = s.put_blob(&t, b"one").await;
+    let op = |kind| pb::Op { kind: Some(kind) };
+    let res = s
+        .ops(
+            &t,
+            vec![
+                op(pb::op::Kind::Mkdir(pb::Mkdir {
+                    path: Some(p("dir")),
+                    tag: vec![1; 16],
+                })),
+                op(pb::op::Kind::Put(pb::Put {
+                    path: Some(p("a.md")),
+                    base_rev: 0,
+                    hash: h.to_vec(),
+                    size: 3,
+                    mtime: 1,
+                    tag: vec![2; 16],
+                })),
+            ],
+        )
+        .await;
+    assert!(
+        res.results
+            .iter()
+            .all(|r| matches!(r.result, Some(pb::op_result::Result::Applied(_))))
+    );
+    let res = s
+        .ops(
+            &t,
+            vec![op(pb::op::Kind::Rename(pb::Rename {
+                from: Some(p("a.md")),
+                to: Some(p("b.md")),
+                base_rev: 1,
+                tag: vec![3; 16],
+                from_tag: vec![4; 16],
+            }))],
+        )
+        .await;
+    assert!(matches!(
+        res.results[0].result,
+        Some(pb::op_result::Result::Applied(_))
+    ));
+    s.ops(
+        &t,
+        vec![op(pb::op::Kind::Delete(pb::Delete {
+            path: Some(p("b.md")),
+            base_rev: 1,
+            tag: vec![5; 16],
+        }))],
+    )
+    .await;
+    let ch = s.changes(&t, 0).await;
+    let by = |name: &str| {
+        ch.entries
+            .iter()
+            .find(|e| e.path == Some(p(name)))
+            .unwrap()
+            .clone()
+    };
+    assert_eq!((by("dir").tag, by("dir").base_rev), (vec![1; 16], 0));
+    // источник переименования — tombstone с подписью from_tag и ревизией источника
+    let a = by("a.md");
+    assert!(a.deleted);
+    assert_eq!((a.tag, a.base_rev), (vec![4; 16], 1));
+    // назначение удалено: последняя запись — Delete
+    let b = by("b.md");
+    assert!(b.deleted);
+    assert_eq!((b.tag, b.base_rev), (vec![5; 16], 1));
+    let q = {
+        use base64::Engine as _;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(p("b.md").encode_to_vec())
+    };
+    let hist: pb::HistoryResponse = s.get(&format!("/v1/history?path={q}"), &t).await.proto();
+    let tags: Vec<(Vec<u8>, u64)> = hist
+        .revisions
+        .iter()
+        .map(|r| (r.tag.clone(), r.base_rev))
+        .collect();
+    assert_eq!(tags, vec![(vec![5; 16], 1), (vec![3; 16], 1)]);
+    let res = s
+        .ops(
+            &t,
+            vec![op(pb::op::Kind::Mkdir(pb::Mkdir {
+                path: Some(p("x")),
+                tag: vec![0; 33],
+            }))],
+        )
+        .await;
+    match &res.results[0].result {
+        Some(pb::op_result::Result::Rejected(r)) => assert_eq!(r.code, "bad_tag"),
+        o => panic!("{o:?}"),
+    }
 }

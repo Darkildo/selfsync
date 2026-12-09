@@ -113,6 +113,7 @@ fn put_op(path: &str, h: Hash, size: u64) -> pb::Op {
             hash: h.to_vec(),
             size,
             mtime: 0,
+            ..Default::default()
         })),
     }
 }

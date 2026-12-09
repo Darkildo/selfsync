@@ -206,6 +206,14 @@ pub(crate) async fn run(cx: &Ctx, req: u64, cmd: UiCommand) {
     cx.hub.emit(Action::UiResult { req, result });
 }
 
+/// Подпись ревизии из истории или корзины сходится (или не обязательна).
+fn revision_trusted(cx: &Ctx, path: Option<&pb::Path>, r: Option<&pb::Revision>) -> bool {
+    match (path, r) {
+        (Some(p), Some(r)) => cx.with(|s| super::tags::check_revision(s, p, r).is_ok()),
+        _ => true,
+    }
+}
+
 /// Размер файла ревизии; сервер старше 1.3 его не присылает — тогда размер блоба.
 fn file_size(r: &pb::Revision) -> u64 {
     r.plain_size.unwrap_or(r.size)
@@ -216,11 +224,16 @@ async fn exec(cx: &Ctx, cmd: UiCommand) -> SyncResult<UiResult> {
         UiCommand::ListDeleted => {
             let d = api::deleted(cx).await?;
             let mut items = Vec::new();
+            let mut bad = Vec::new();
             for it in d.items {
                 let Some(e) = it.entry else { continue };
                 let Some(path) = e.path.as_ref().and_then(|p| cx.with(|s| s.decode_path(p))) else {
                     continue;
                 };
+                if !revision_trusted(cx, e.path.as_ref(), it.last_live.as_ref()) {
+                    bad.push(path.as_str().to_owned());
+                    continue;
+                }
                 items.push(DeletedView {
                     path: path.as_str().to_owned(),
                     deleted_at: e.deleted_at,
@@ -230,11 +243,14 @@ async fn exec(cx: &Ctx, cmd: UiCommand) -> SyncResult<UiResult> {
                     seq: e.seq,
                 });
             }
+            super::tags::report(cx, bad, "корзина");
             Ok(UiResult::Deleted { items })
         }
         UiCommand::RestoreDeleted { paths } => {
             let d = api::deleted(cx).await?;
+            let keys = cx.with(|s| s.content_keys().map(|k| k.cloned()))?;
             let mut ops = Vec::new();
+            let mut bad = Vec::new();
             for it in d.items {
                 let (Some(e), Some(last)) = (it.entry, it.last_live) else {
                     continue;
@@ -245,17 +261,25 @@ async fn exec(cx: &Ctx, cmd: UiCommand) -> SyncResult<UiResult> {
                 if !paths.iter().any(|p| p == path.as_str()) {
                     continue;
                 }
+                // Хэш берётся с сервера и уходит обратно под нашей подписью: без
+                // проверки подменённая версия стала бы «нашей».
+                if !revision_trusted(cx, e.path.as_ref(), Some(&last)) {
+                    bad.push(path.as_str().to_owned());
+                    continue;
+                }
                 // Восстановление — обычный Put старого хэша с base_rev tombstone'а.
-                ops.push(pb::Op {
-                    kind: Some(pb::op::Kind::Put(pb::Put {
-                        path: e.path,
-                        base_rev: e.rev,
-                        hash: last.hash,
-                        size: last.size,
-                        mtime: last.mtime,
-                    })),
+                let mut kind = pb::op::Kind::Put(pb::Put {
+                    path: e.path,
+                    base_rev: e.rev,
+                    hash: last.hash,
+                    size: last.size,
+                    mtime: last.mtime,
+                    tag: Vec::new(),
                 });
+                super::tags::sign(keys.as_ref(), &mut kind, None);
+                ops.push(pb::Op { kind: Some(kind) });
             }
+            super::tags::report(cx, bad, "корзина");
             let count = if ops.is_empty() {
                 0
             } else {
@@ -312,8 +336,14 @@ async fn exec(cx: &Ctx, cmd: UiCommand) -> SyncResult<UiResult> {
             let v = vp(&path)?;
             let sp = cx.with(|s| s.encode_path(&v))?;
             let h = api::history(cx, &sp).await?;
-            let revisions = h
+            let (ok, bad): (Vec<_>, Vec<_>) = h
                 .revisions
+                .into_iter()
+                .partition(|r| revision_trusted(cx, Some(&sp), Some(r)));
+            if !bad.is_empty() {
+                super::tags::report(cx, vec![path.clone()], "история");
+            }
+            let revisions = ok
                 .into_iter()
                 .map(|r| RevisionView {
                     rev: r.rev,
@@ -517,6 +547,14 @@ async fn restore_revision(cx: &Ctx, path: &str, rev: u64) -> SyncResult<UiResult
             message: format!("ревизии {rev} нет"),
         });
     };
+    if !revision_trusted(cx, Some(&sp), Some(&r)) {
+        super::tags::report(cx, vec![key.clone()], "история");
+        return Err(SyncError::Http {
+            status: 409,
+            code: "tampered".into(),
+            message: format!("ревизия {rev} подменена сервером"),
+        });
+    }
     let hash =
         Hash::from_slice(&r.hash).ok_or_else(|| SyncError::Protocol("ревизия без хэша".into()))?;
     let f = cx.with(|s| s.index.files.get(&key).cloned());

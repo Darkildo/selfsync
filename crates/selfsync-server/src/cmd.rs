@@ -580,6 +580,7 @@ pub fn import(
                 ops.push(pb::Op {
                     kind: Some(pb::op::Kind::Mkdir(pb::Mkdir {
                         path: Some(vp.to_proto()),
+                        tag: Vec::new(),
                     })),
                 });
                 stack.push(p);
@@ -599,6 +600,8 @@ pub fn import(
                         hash: hash.to_vec(),
                         size,
                         mtime: crate::blobs::mtime_ms(&md),
+                        // Открытый vault: подписывать нечем.
+                        tag: Vec::new(),
                     })),
                 });
             }

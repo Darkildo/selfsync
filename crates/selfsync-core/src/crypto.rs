@@ -27,6 +27,12 @@ pub const KEY_RECORD_FORMAT_RECOVERY: u32 = 2;
 /// прежний мастер-ключ под ключом из нового. Фраза восстановления — по желанию.
 /// Клиенты до 0.3.0 такую запись не откроют.
 pub const KEY_RECORD_FORMAT_EPOCH: u32 = 3;
+/// Формат 3 и «подписи записей обязательны» (`tag` у каждой записи текущего
+/// поколения). Формат входит в AAD обёртки: вернуть формат 3 сервер незаметно не
+/// может. Клиенты до 0.11.0 такую запись не откроют.
+pub const KEY_RECORD_FORMAT_TAGS: u32 = 4;
+/// Длина подписи записи, байт.
+pub const TAG_LEN: usize = 16;
 /// Argon2id v0x13.
 pub const KDF_ARGON2ID: u32 = 1;
 
@@ -37,6 +43,7 @@ const INFO_CONTENT: &[u8] = b"selfsync/v1/content";
 const INFO_NONCE: &[u8] = b"selfsync/v1/nonce";
 const INFO_NAMES: &[u8] = b"selfsync/v1/names";
 const INFO_ID: &[u8] = b"selfsync/v1/content-id";
+const INFO_TAG: &[u8] = b"selfsync/v1/entry-tag";
 const INFO_CHECK: &[u8] = b"selfsync/v1/key-check";
 const PREV_AAD: &[u8] = b"selfsync/v1/prev-key";
 const INFO_PREV: &[u8] = b"selfsync/v1/prev-kek";
@@ -145,6 +152,7 @@ impl MasterKey {
             nonce: [0; 32],
             names: [0; 64],
             id: [0; 32],
+            tag: [0; 32],
             epoch: 1,
         };
         // expand не падает для длин ≤ 255·32 байт.
@@ -152,6 +160,7 @@ impl MasterKey {
         let _ = hk.expand(INFO_NONCE, &mut keys.nonce);
         let _ = hk.expand(INFO_NAMES, &mut keys.names);
         let _ = hk.expand(INFO_ID, &mut keys.id);
+        let _ = hk.expand(INFO_TAG, &mut keys.tag);
         keys
     }
 }
@@ -173,6 +182,8 @@ pub struct VaultKeys {
     pub(crate) names: [u8; 64],
     /// HMAC-SHA256 для идентификатора содержимого в заголовке блоба.
     pub(crate) id: [u8; 32],
+    /// HMAC-SHA256 для подписей записей ([`VaultKeys::entry_tag`]).
+    pub(crate) tag: [u8; 32],
     /// Поколение мастер-ключа (не секрет): попадает в зашифрованные пути.
     pub(crate) epoch: u32,
 }
@@ -280,6 +291,113 @@ impl VaultKeys {
     }
 }
 
+/// Что подписывает запись: путь, вид, содержимое, от какой ревизии она сделана и
+/// связь переименования. `rev`, `seq`, `size`, `mtime` назначает сервер или они не
+/// влияют на содержимое — не подписываются.
+#[derive(Debug, Clone, Copy)]
+pub struct TagFields<'a> {
+    pub path: &'a pb::Path,
+    pub kind: EntryKind,
+    /// Хэш блоба (у файла; у папки и tombstone'а — пусто).
+    pub hash: &'a [u8],
+    pub base_rev: u64,
+    pub renamed_from: Option<&'a pb::Path>,
+    pub renamed_to: Option<&'a pb::Path>,
+}
+
+/// Вид записи в подписи.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryKind {
+    File,
+    Folder,
+    Deleted,
+}
+
+impl<'a> TagFields<'a> {
+    /// Поля записи сервера; `None` — у записи нет пути.
+    pub fn of_entry(e: &'a pb::Entry) -> Option<TagFields<'a>> {
+        Some(TagFields {
+            path: e.path.as_ref()?,
+            kind: kind_of(e.deleted, e.folder),
+            hash: &e.hash,
+            base_rev: e.base_rev,
+            renamed_from: e.renamed_from.as_ref(),
+            renamed_to: e.renamed_to.as_ref(),
+        })
+    }
+
+    /// Поля ревизии из истории пути `path`. У ревизии нет `renamed_to`: она есть
+    /// только у tombstone'а источника переименования, а его в истории не
+    /// восстанавливают.
+    pub fn of_revision(path: &'a pb::Path, r: &'a pb::Revision) -> TagFields<'a> {
+        TagFields {
+            path,
+            kind: kind_of(r.deleted, r.folder),
+            hash: &r.hash,
+            base_rev: r.base_rev,
+            renamed_from: r.renamed_from.as_ref(),
+            renamed_to: None,
+        }
+    }
+}
+
+fn kind_of(deleted: bool, folder: bool) -> EntryKind {
+    if deleted {
+        EntryKind::Deleted
+    } else if folder {
+        EntryKind::Folder
+    } else {
+        EntryKind::File
+    }
+}
+
+impl VaultKeys {
+    /// Подпись записи: первые 16 байт HMAC(ключ подписей, поля). Сервер её хранит и
+    /// отдаёт, но подделать без ключа не может — ни подменить содержимое пути, ни
+    /// выдать старую версию за новую (`base_rev` в подписи).
+    pub fn entry_tag(&self, f: &TagFields<'_>) -> [u8; TAG_LEN] {
+        let mut mac = hmac_sha256(&self.tag);
+        mac.update(b"selfsync/v1/entry-tag");
+        let mut part = |b: &[u8]| {
+            mac.update(&u32::try_from(b.len()).unwrap_or(u32::MAX).to_le_bytes());
+            mac.update(b);
+        };
+        part(&crate::path::canonical_encode(f.path));
+        part(&[match f.kind {
+            EntryKind::File => 1,
+            EntryKind::Folder => 2,
+            EntryKind::Deleted => 3,
+        }]);
+        // У папки и tombstone'а хэша нет: сервер его не хранит.
+        part(if f.kind == EntryKind::File {
+            f.hash
+        } else {
+            &[]
+        });
+        part(&f.base_rev.to_le_bytes());
+        part(
+            &f.renamed_from
+                .map(crate::path::canonical_encode)
+                .unwrap_or_default(),
+        );
+        part(
+            &f.renamed_to
+                .map(crate::path::canonical_encode)
+                .unwrap_or_default(),
+        );
+        let full = mac.finalize().into_bytes();
+        let mut out = [0u8; TAG_LEN];
+        out.copy_from_slice(&full[..TAG_LEN]);
+        out
+    }
+
+    /// Подпись сходится (сравнение за постоянное время).
+    pub fn tag_ok(&self, f: &TagFields<'_>, tag: &[u8]) -> bool {
+        tag.len() == TAG_LEN
+            && bool::from(subtle::ConstantTimeEq::ct_eq(&self.entry_tag(f)[..], tag))
+    }
+}
+
 fn hmac_sha256(key: &[u8]) -> Hmac<Sha256> {
     // HMAC принимает ключ любой длины.
     <Hmac<Sha256> as KeyInit>::new_from_slice(key).unwrap_or_else(|_| unreachable!())
@@ -313,7 +431,7 @@ fn wrap_aad(r: &pb::VaultKeyRecord) -> Vec<u8> {
     aad.extend_from_slice(&r.salt);
     // Формат 2: обёртка восстановления целиком. Вырезать её (вернуть формат 1) или
     // подменить незаметно для парольной обёртки нельзя.
-    if r.format == KEY_RECORD_FORMAT_RECOVERY || r.format == KEY_RECORD_FORMAT_EPOCH {
+    if r.format == KEY_RECORD_FORMAT_RECOVERY || epoch_format(r.format) {
         for part in [&r.recovery_nonce, &r.recovery_wrapped_key] {
             aad.extend_from_slice(&u32::try_from(part.len()).unwrap_or(u32::MAX).to_le_bytes());
             aad.extend_from_slice(part);
@@ -322,10 +440,15 @@ fn wrap_aad(r: &pb::VaultKeyRecord) -> Vec<u8> {
     }
     // Формат 3: поколение. Обёртка прежнего ключа в AAD не входит: её снимают по
     // завершении перешифровки без пароля, а подменить её не даёт собственный AEAD.
-    if r.format == KEY_RECORD_FORMAT_EPOCH {
+    if epoch_format(r.format) {
         aad.extend_from_slice(&r.key_epoch.to_le_bytes());
     }
     aad
+}
+
+/// Форматы с поколением ключа (3 и 4): одинаковое устройство записи.
+fn epoch_format(format: u32) -> bool {
+    format == KEY_RECORD_FORMAT_EPOCH || format == KEY_RECORD_FORMAT_TAGS
 }
 
 /// Ключ обёртки прежнего мастер-ключа: из нового, HKDF.
@@ -421,7 +544,7 @@ impl RecoveryWrap {
 
     fn of(r: &pb::VaultKeyRecord) -> Option<RecoveryWrap> {
         let has = r.format == KEY_RECORD_FORMAT_RECOVERY
-            || (r.format == KEY_RECORD_FORMAT_EPOCH && !r.recovery_wrapped_key.is_empty());
+            || (epoch_format(r.format) && !r.recovery_wrapped_key.is_empty());
         has.then(|| RecoveryWrap {
             nonce: r.recovery_nonce.clone(),
             wrapped: r.recovery_wrapped_key.clone(),
@@ -478,6 +601,8 @@ struct Extras {
     epoch: u32,
     /// Прежний мастер-ключ (nonce, шифртекст), пока перешифровка не завершена.
     prev: Option<(Vec<u8>, Vec<u8>)>,
+    /// Подписи записей обязательны (формат 4).
+    tags: bool,
 }
 
 impl Extras {
@@ -487,12 +612,13 @@ impl Extras {
             epoch: epoch_of(r),
             prev: (!r.prev_wrapped_key.is_empty())
                 .then(|| (r.prev_nonce.clone(), r.prev_wrapped_key.clone())),
+            tags: r.format == KEY_RECORD_FORMAT_TAGS,
         }
     }
 }
 
 fn epoch_of(r: &pb::VaultKeyRecord) -> u32 {
-    if r.format == KEY_RECORD_FORMAT_EPOCH {
+    if epoch_format(r.format) {
         r.key_epoch.max(1)
     } else {
         1
@@ -525,7 +651,9 @@ fn seal(
     let salt: [u8; 16] = random_bytes()?;
     let nonce: [u8; 12] = random_bytes()?;
     // Первое поколение без перешифровки — побайтно прежние форматы 1 и 2.
-    let format = if extras.epoch > 1 || extras.prev.is_some() {
+    let format = if extras.tags {
+        KEY_RECORD_FORMAT_TAGS
+    } else if extras.epoch > 1 || extras.prev.is_some() {
         KEY_RECORD_FORMAT_EPOCH
     } else if extras.recovery.is_some() {
         KEY_RECORD_FORMAT_RECOVERY
@@ -552,7 +680,7 @@ fn seal(
         recovery_nonce: rw.nonce,
         recovery_wrapped_key: rw.wrapped,
         recovery_created_at: rw.created_at,
-        key_epoch: if format == KEY_RECORD_FORMAT_EPOCH {
+        key_epoch: if epoch_format(format) {
             extras.epoch.max(1)
         } else {
             0
@@ -581,11 +709,14 @@ pub fn parse_record(bytes: &[u8]) -> Result<pb::VaultKeyRecord, CryptoError> {
     let r = pb::VaultKeyRecord::decode(bytes).map_err(|_| CryptoError::BadRecord)?;
     if !matches!(
         r.format,
-        KEY_RECORD_FORMAT | KEY_RECORD_FORMAT_RECOVERY | KEY_RECORD_FORMAT_EPOCH
+        KEY_RECORD_FORMAT
+            | KEY_RECORD_FORMAT_RECOVERY
+            | KEY_RECORD_FORMAT_EPOCH
+            | KEY_RECORD_FORMAT_TAGS
     ) {
         return Err(CryptoError::UnsupportedFormat(r.format));
     }
-    if r.format == KEY_RECORD_FORMAT_EPOCH {
+    if epoch_format(r.format) {
         let rec_ok = (r.recovery_nonce.is_empty() && r.recovery_wrapped_key.is_empty())
             || (r.recovery_nonce.len() == 12 && !r.recovery_wrapped_key.is_empty());
         let prev_ok = (r.prev_nonce.is_empty() && r.prev_wrapped_key.is_empty())
@@ -608,6 +739,11 @@ pub fn parse_record(bytes: &[u8]) -> Result<pb::VaultKeyRecord, CryptoError> {
 /// Есть ли в записи фраза восстановления.
 pub fn has_recovery(bytes: &[u8]) -> bool {
     parse_record(bytes).is_ok_and(|r| RecoveryWrap::of(&r).is_some())
+}
+
+/// Запись требует подписей записей (формат 4).
+pub fn record_tags(bytes: &[u8]) -> bool {
+    parse_record(bytes).is_ok_and(|r| r.format == KEY_RECORD_FORMAT_TAGS)
 }
 
 /// Поколение мастер-ключа записи (форматы 1 и 2 — первое).
@@ -673,11 +809,14 @@ pub struct Rekeyed {
 
 /// Смена ключа: новый мастер-ключ под тем же паролем. Пока перешифровка не
 /// завершена, прежний ключ лежит в записи под новым — повторная смена отказывает.
+/// `tags` — новая запись требует подписей записей (формат 4; сервер должен их
+/// хранить). Однажды включённые, подписи не выключаются.
 pub fn rekey(
     bytes: &[u8],
     password: &str,
     params: KdfParams,
     now: i64,
+    tags: bool,
 ) -> Result<Rekeyed, CryptoError> {
     let r = parse_record(bytes)?;
     if !r.prev_wrapped_key.is_empty() {
@@ -702,6 +841,7 @@ pub fn rekey(
             recovery,
             epoch,
             prev,
+            tags: tags || r.format == KEY_RECORD_FORMAT_TAGS,
         },
     )?;
     Ok(Rekeyed {
@@ -1193,7 +1333,7 @@ mod tests {
         assert_eq!(record_epoch(&rec).unwrap(), 1);
         assert!(!has_prev(&rec));
 
-        let rk = rekey(&rec, "pw", KdfParams::TEST, 2).unwrap();
+        let rk = rekey(&rec, "pw", KdfParams::TEST, 2, false).unwrap();
         assert_eq!(rk.epoch, 2);
         assert_eq!(rk.old.as_bytes(), m1.as_bytes());
         assert_ne!(rk.new.as_bytes(), m1.as_bytes());
@@ -1228,7 +1368,7 @@ mod tests {
         assert!(open_master_key_with_phrase(&rec2, &entropy).is_err());
         // повторная смена до завершения — отказ
         assert_eq!(
-            rekey(&rec2, "pw", KdfParams::TEST, 3).err(),
+            rekey(&rec2, "pw", KdfParams::TEST, 3, false).err(),
             Some(CryptoError::RekeyUnfinished)
         );
         // смена пароля и фраза сохраняют поколение и прежний ключ
@@ -1253,10 +1393,10 @@ mod tests {
         );
         assert_eq!(record_epoch(&done).unwrap(), 2);
         // следующая смена — поколение 3, фразы нет — новой тоже нет
-        let rk3 = rekey(&rec4.clone(), "pw2", KdfParams::TEST, 6);
+        let rk3 = rekey(&rec4.clone(), "pw2", KdfParams::TEST, 6, false);
         assert_eq!(rk3.err(), Some(CryptoError::RekeyUnfinished));
         let plain_done = without_prev(&rec4).unwrap();
-        let rk3 = rekey(&plain_done, "pw2", KdfParams::TEST, 6).unwrap();
+        let rk3 = rekey(&plain_done, "pw2", KdfParams::TEST, 6, false).unwrap();
         assert_eq!(rk3.epoch, 3);
         assert!(rk3.phrase.is_none() && !has_recovery(&rk3.record));
     }
@@ -1266,7 +1406,7 @@ mod tests {
     fn rekey_epoch_is_authenticated() {
         let m1 = MasterKey::generate().unwrap();
         let rec = seal_master_key(&m1, "pw", KdfParams::TEST, 1).unwrap();
-        let rk = rekey(&rec, "pw", KdfParams::TEST, 2).unwrap();
+        let rk = rekey(&rec, "pw", KdfParams::TEST, 2, false).unwrap();
         let mut r = parse_record(&rk.record).unwrap();
         r.key_epoch = 7;
         assert_eq!(
@@ -1297,5 +1437,120 @@ mod tests {
         assert_eq!(&e[..5], &[2, 0, 0, 0, 2]);
         assert_eq!(crate::path::canonical_decode(&e).unwrap(), p2);
         assert_eq!(crate::path::canonical_encode(&p1)[0], 1);
+    }
+
+    fn enc(seg: u8) -> pb::Path {
+        pb::Path {
+            segments: vec![vec![seg; 16]],
+            encrypted: true,
+            key_epoch: 0,
+        }
+    }
+
+    /// Подпись зависит от каждого подписанного поля и ключа, но не от того, что
+    /// назначает сервер.
+    #[test]
+    fn entry_tag_covers_fields() {
+        let k = MasterKey::from_bytes([7; 32]).derive();
+        let (a, b) = (enc(1), enc(2));
+        let base = TagFields {
+            path: &a,
+            kind: EntryKind::File,
+            hash: &[5; 32],
+            base_rev: 3,
+            renamed_from: None,
+            renamed_to: None,
+        };
+        let t = k.entry_tag(&base);
+        assert!(k.tag_ok(&base, &t));
+        let variants = [
+            TagFields { path: &b, ..base },
+            TagFields {
+                kind: EntryKind::Deleted,
+                ..base
+            },
+            TagFields {
+                kind: EntryKind::Folder,
+                ..base
+            },
+            TagFields {
+                hash: &[6; 32],
+                ..base
+            },
+            TagFields {
+                base_rev: 2,
+                ..base
+            },
+            TagFields {
+                renamed_from: Some(&b),
+                ..base
+            },
+            TagFields {
+                renamed_to: Some(&b),
+                ..base
+            },
+        ];
+        for v in &variants {
+            assert!(!k.tag_ok(v, &t), "{v:?}");
+        }
+        let other = MasterKey::from_bytes([8; 32]).derive();
+        assert!(!other.tag_ok(&base, &t), "другой ключ");
+        assert!(!k.tag_ok(&base, &t[..8]), "обрезанная подпись");
+        // Запись сервера с теми же полями и другими rev/seq/size/mtime — та же подпись.
+        let e = pb::Entry {
+            seq: 99,
+            path: Some(a.clone()),
+            rev: 42,
+            hash: vec![5; 32],
+            size: 123,
+            mtime: 456,
+            base_rev: 3,
+            tag: t.to_vec(),
+            ..Default::default()
+        };
+        assert!(k.tag_ok(&TagFields::of_entry(&e).unwrap(), &e.tag));
+        // У tombstone'а хэш не подписывается (сервер его не хранит).
+        let tomb = TagFields {
+            kind: EntryKind::Deleted,
+            ..base
+        };
+        let tt = k.entry_tag(&tomb);
+        assert!(k.tag_ok(&TagFields { hash: &[], ..tomb }, &tt));
+    }
+
+    /// Смена ключа с подписями даёт формат 4; смена пароля и фраза его сохраняют;
+    /// вернуть формат 3 (снять требование подписей) незаметно для пароля нельзя.
+    #[test]
+    fn tags_record_format() {
+        let m = MasterKey::generate().unwrap();
+        let rec = seal_master_key(&m, "pw", KdfParams::TEST, 1).unwrap();
+        assert!(!record_tags(&rec));
+        let rk = rekey(&rec, "pw", KdfParams::TEST, 2, true).unwrap();
+        assert_eq!(record(&rk.record).format, KEY_RECORD_FORMAT_TAGS);
+        assert!(record_tags(&rk.record));
+        assert_eq!(record_epoch(&rk.record).unwrap(), 2);
+        assert!(has_prev(&rk.record));
+        let done = without_prev(&rk.record).unwrap();
+        assert!(record_tags(&done));
+        let pw2 = change_password(&done, "pw", "pw2", KdfParams::TEST, 3).unwrap();
+        assert!(record_tags(&pw2));
+        let (with_phrase, _) = add_recovery(&pw2, "pw2", KdfParams::TEST, 4).unwrap();
+        assert!(record_tags(&with_phrase));
+        let no_phrase = remove_recovery(&with_phrase, "pw2", KdfParams::TEST, 5).unwrap();
+        assert!(record_tags(&no_phrase));
+        // Следующая смена ключа подписи не выключает, даже если её просят без них.
+        let rk2 = rekey(&no_phrase, "pw2", KdfParams::TEST, 6, false).unwrap();
+        assert!(record_tags(&rk2.record));
+        assert_eq!(
+            open_master_key(&no_phrase, "pw2").unwrap().as_bytes(),
+            rk.new.as_bytes()
+        );
+        // Сервер возвращает формат 3 — обёртка не открывается.
+        let mut down = record(&no_phrase);
+        down.format = KEY_RECORD_FORMAT_EPOCH;
+        assert_eq!(
+            open_master_key(&down.encode_to_vec(), "pw2").err(),
+            Some(CryptoError::WrongPassword)
+        );
     }
 }

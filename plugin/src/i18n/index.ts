@@ -229,6 +229,11 @@ export function noticeText(n: Notice): string | null {
       const more = paths.length > 3 ? ` …+${paths.length - 3}` : "";
       return t("notice.settingsOverwritten", { paths: paths.slice(0, 3).join(", ") + more });
     }
+    case "tampered": {
+      if (n.paths.length === 0) return t("notice.tamperedKey");
+      const more = n.paths.length > 3 ? ` …+${n.paths.length - 3}` : "";
+      return t("notice.tampered", { paths: n.paths.slice(0, 3).join(", ") + more });
+    }
     case "linksSkipped": {
       const more = n.paths.length > 3 ? ` …+${n.paths.length - 3}` : "";
       return t("notice.linksSkipped", { paths: n.paths.slice(0, 3).join(", ") + more });

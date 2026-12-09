@@ -18,6 +18,7 @@ mod resolve;
 mod runtime;
 mod scan;
 mod sync;
+mod tags;
 mod transfer;
 pub mod types;
 

@@ -153,6 +153,10 @@ export type Notice =
   | { kind: "settingsOverwritten"; keptLocal: string[]; keptRemote: string[] }
   /** Найдены символические ссылки: они и всё под ними не синхронизируются. */
   | { kind: "linksSkipped"; paths: string[] }
+  /** Сервер отдал подменённые записи (подпись не сходится, старая версия под видом
+   *  новой): они не применены. `paths` пуст — подменена запись ключа, синк
+   *  остановлен. Протокол 1.6. */
+  | { kind: "tampered"; paths: string[] }
   | { kind: "error"; code: string; message: string };
 
 export interface ConflictRecord {
