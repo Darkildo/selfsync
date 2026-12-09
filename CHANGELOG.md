@@ -2,6 +2,10 @@
 
 Release notes for each version; earlier versions are described on the [releases page](https://github.com/Darkildo/selfsync/releases).
 
+## Unreleased
+
+- **Server, fix.** Reading a vault's used space from a database that the server has not opened since the update (no quarantine table yet) failed instead of counting the quarantine as empty. The open-source server always migrates first; tools that read vault databases directly (the hosted admin pages, per-account quotas) hit it.
+
 ## 0.11.0
 
 - **Server, security.** Erasing files for good no longer erases them at once. Emptying the trash, erasing a file's history and the sweeper move the rows to a quarantine and keep the blobs for `SELFSYNC_PURGE_GRACE_DAYS` days (7 by default, `0` erases at once as before). Any device token with write access can empty the trash and shorten the retention window, so a stolen token or a lost phone could wipe a vault for good. New admin commands: `selfsync vault purges` lists the quarantine, `selfsync vault restore-purge --vault V --id N` brings an erase back (with a new database generation, so devices run a full reconciliation), `selfsync vault drop-purges` frees the space now. Quotas do not count the quarantine, so emptying the trash still frees space at once. Every such erase is logged with the device.
