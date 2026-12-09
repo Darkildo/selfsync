@@ -89,9 +89,24 @@ pub fn max_file(l: &Limits, config: &Config) -> u64 {
     }
 }
 
-/// Занято блобами vault'а; `0`, пока счётчик не заведён ([`init_usage`]).
-pub fn usage(c: &Connection) -> rusqlite::Result<u64> {
+/// Занято блобами vault'а на диске; `0`, пока счётчик не заведён ([`init_usage`]).
+pub fn disk_usage(c: &Connection) -> rusqlite::Result<u64> {
     Ok(get(c, USAGE)?.unwrap_or(0))
+}
+
+/// Занято с точки зрения квоты: без карантина окончательно удалённого — очистка
+/// корзины и истории освобождает место сразу, хотя блобы лежат до конца срока.
+pub fn usage(c: &Connection) -> rusqlite::Result<u64> {
+    Ok(disk_usage(c)?.saturating_sub(crate::db::vault::quarantine_bytes(c)?))
+}
+
+/// Пересчитать карантин после стирания, отката или уборки.
+pub fn recount_quarantine(c: &Connection, store: &BlobStore) -> rusqlite::Result<u64> {
+    crate::db::vault::recount_quarantine(c, &|h| {
+        Hash::from_slice(h)
+            .and_then(|h| store.size_of(&h))
+            .unwrap_or(0)
+    })
 }
 
 /// Заводит счётчик по диску, если его ещё нет (vault старше квот или новый).
@@ -135,7 +150,8 @@ pub fn server_usage(st: &AppState) -> ApiResult<u64> {
     for name in list_vault_dirs(&st.config) {
         let v = st.vault(&name)?;
         let c = v.pool.get()?;
-        total = total.saturating_add(usage(&c)?);
+        // Потолок сервера — про диск: карантин на нём лежит.
+        total = total.saturating_add(disk_usage(&c)?);
     }
     Ok(total)
 }

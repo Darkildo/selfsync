@@ -23,8 +23,10 @@ pub struct SweepReport {
 pub fn sweep_vault(config: &Config, name: &str, now: i64) -> anyhow::Result<SweepReport> {
     let v = open_vault(config, name, 1)?;
     let mut c = v.pool.get()?;
-    let (paths, hashes) = vault::sweep(&mut c, now)?;
+    let (paths, hashes) = vault::sweep(&mut c, now, config.purge_grace_ms())?;
     let blobs = remove_unreferenced(&mut c, &v.blobs, &hashes, None)?;
+    // Заодно поправить счёт карантина: блоб из него мог снова понадобиться файлу.
+    crate::quota::recount_quarantine(&c, &v.blobs)?;
     Ok(SweepReport { paths, blobs })
 }
 

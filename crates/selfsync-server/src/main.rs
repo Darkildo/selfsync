@@ -174,6 +174,28 @@ enum VaultCmd {
         #[arg(long)]
         vault: Option<String>,
     },
+    /// Карантин окончательно удалённого (корзина, история, sweep):
+    /// что, когда и каким устройством стёрто. Без --vault — все vault'ы.
+    Purges {
+        #[arg(long)]
+        vault: Option<String>,
+    },
+    /// Вернуть стирание из карантина. Устройства сделают полную сверку.
+    RestorePurge {
+        #[arg(long)]
+        vault: String,
+        /// Номер из `selfsync vault purges`.
+        #[arg(long)]
+        id: i64,
+    },
+    /// Стереть карантин сразу, не дожидаясь срока (освободить место).
+    DropPurges {
+        #[arg(long)]
+        vault: String,
+        /// Номер из `selfsync vault purges`; без него — весь карантин vault'а.
+        #[arg(long)]
+        id: Option<i64>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -259,6 +281,13 @@ fn run() -> anyhow::Result<ExitCode> {
         Cmd::Vault(VaultCmd::List) => cmd::vault_list(&config)?,
         Cmd::Vault(VaultCmd::Regenerate { vault }) => {
             cmd::vault_regenerate(&config, vault.as_deref())?
+        }
+        Cmd::Vault(VaultCmd::Purges { vault }) => cmd::vault_purges(&config, vault.as_deref())?,
+        Cmd::Vault(VaultCmd::RestorePurge { vault, id }) => {
+            cmd::vault_restore_purge(&config, &vault, id)?
+        }
+        Cmd::Vault(VaultCmd::DropPurges { vault, id }) => {
+            cmd::vault_drop_purges(&config, &vault, id)?
         }
         Cmd::Vault(VaultCmd::Quota {
             vault,

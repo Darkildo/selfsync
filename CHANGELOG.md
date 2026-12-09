@@ -2,6 +2,12 @@
 
 Release notes for each version; earlier versions are described on the [releases page](https://github.com/Darkildo/selfsync/releases).
 
+## Unreleased
+
+- **Server, security.** Erasing files for good no longer erases them at once. Emptying the trash, erasing a file's history and the sweeper move the rows to a quarantine and keep the blobs for `SELFSYNC_PURGE_GRACE_DAYS` days (7 by default, `0` erases at once as before). Any device token with write access can empty the trash and shorten the retention window, so a stolen token or a lost phone could wipe a vault for good. New admin commands: `selfsync vault purges` lists the quarantine, `selfsync vault restore-purge --vault V --id N` brings an erase back (with a new database generation, so devices run a full reconciliation), `selfsync vault drop-purges` frees the space now. Quotas do not count the quarantine, so emptying the trash still frees space at once. Every such erase is logged with the device.
+- **Server, security.** Turning on encryption and changing the key still erase the old entries at once, but the server now accepts the erase only after the vault was uploaded again in the new form: at least 90% of the live entries (`409 migration_incomplete`), `max_seq` not ahead of the log (`400 bad_seq`), and for a key change only after the key record of the new generation was written (`409 bad_epoch`). Before, any token with write access could set the migration marker and erase every entry. Clients treat `migration_incomplete` like `plaintext_changed` and upload the rest.
+- **Server, security.** The connect code in `/join/<code>` is no longer written to the server log (`/join/…` instead): the code is worth a device token for 15 minutes. The nginx configs in `deploy/` no longer write these requests to the access log.
+
 ## 0.10.2
 
 - **Deployment, fix** ([#27](https://github.com/Darkildo/selfsync/issues/27)). `selfsync-admin` passed the command only two variables fixed at install time (`SELFSYNC_PUBLIC_URL` and `SELFSYNC_LOG`), so `selfsync-admin doctor` and the other admin commands saw every other setting of `selfsync.service` at its default. Behind Caddy, `doctor` warned that `SELFSYNC_TRUSTED_PROXY` was off although the server had it on, and quotas and `SELFSYNC_RATE_*` were not the server's either. The wrapper now reads the service's environment from systemd each time it runs (`Environment=` from `install.conf`, `systemctl edit` overrides and `EnvironmentFile=`), so a changed setting needs no reinstall. Run `install.sh` again to get the new wrapper.

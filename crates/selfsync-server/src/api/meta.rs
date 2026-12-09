@@ -2,6 +2,7 @@
 
 use axum::Extension;
 use axum::extract::Query;
+use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -18,6 +19,31 @@ use crate::db::now_ms;
 use crate::db::vault::{self, PurgeOutcome};
 use crate::error::{ApiError, ApiResult};
 use crate::gc::remove_unreferenced;
+use crate::state::AppState;
+
+/// Карантин для окончательного удаления с устройства: стёртое можно вернуть
+/// `selfsync vault restore-purge` ещё `SELFSYNC_PURGE_GRACE_DAYS` дней.
+fn quarantine(st: &AppState, a: &AuthCtx) -> Option<vault::Quarantine> {
+    (st.config.purge_grace_days > 0).then(|| vault::Quarantine {
+        now: now_ms(),
+        device: a.device_id,
+    })
+}
+
+/// Строка журнала о стирании: по ней администратор заметит чужое стирание и
+/// успеет вернуть его из карантина.
+fn log_purge(a: &AuthCtx, kind: &str, n: u64, q: Option<&vault::Quarantine>) {
+    if n > 0 {
+        tracing::info!(
+            vault = %a.vault.name,
+            device = a.device_id,
+            kind,
+            n,
+            quarantine = q.is_some(),
+            "окончательное удаление"
+        );
+    }
+}
 
 #[derive(Deserialize)]
 pub struct HistoryQuery {
@@ -81,6 +107,7 @@ fn set_plain_size(blobs: &BlobStore, r: &mut pb::Revision) {
 
 /// Окончательно стереть выбранные удалённые файлы (вместе с историей и блобами).
 pub async fn purge_deleted(
+    State(st): State<AppState>,
     Extension(a): Extension<AuthCtx>,
     Proto(req): Proto<pb::PathList>,
 ) -> ApiResult<Proto<pb::PurgeResult>> {
@@ -97,20 +124,24 @@ pub async fn purge_deleted(
         ));
     }
     let seqs = req.seqs;
+    let q = quarantine(&st, &a);
     let purged = a
         .vault
         .db(move |c, v| {
-            let (n, hashes) = vault::purge_deleted(c, &keys, &seqs)?;
+            let (n, hashes) = vault::purge_deleted(c, &keys, &seqs, q.as_ref())?;
             remove_unreferenced(c, &v.blobs, &hashes, None)?;
+            crate::quota::recount_quarantine(c, &v.blobs)?;
             crate::db::truncate_wal(c)?;
             Ok(n)
         })
         .await?;
+    log_purge(&a, vault::purge_kind::DELETED, purged, q.as_ref());
     Ok(Proto(pb::PurgeResult { purged }))
 }
 
 /// Окончательно стереть старые версии файла (освободить место).
 pub async fn purge_history(
+    State(st): State<AppState>,
     Extension(a): Extension<AuthCtx>,
     Proto(req): Proto<pb::HistoryPurge>,
 ) -> ApiResult<Proto<pb::PurgeResult>> {
@@ -120,14 +151,17 @@ pub async fn purge_history(
     validate_proto_path(&p).map_err(|e| ApiError::bad_request("bad_path", e.to_string()))?;
     let key = canonical_encode(&p);
     let before = req.before_rev;
+    let q = quarantine(&st, &a);
     let purged = a
         .vault
         .db(move |c, v| {
-            let (n, hashes) = vault::purge_history(c, &key, before)?;
+            let (n, hashes) = vault::purge_history(c, &key, before, q.as_ref())?;
             remove_unreferenced(c, &v.blobs, &hashes, None)?;
+            crate::quota::recount_quarantine(c, &v.blobs)?;
             Ok(n)
         })
         .await?;
+    log_purge(&a, vault::purge_kind::HISTORY, purged, q.as_ref());
     Ok(Proto(pb::PurgeResult { purged }))
 }
 
@@ -238,12 +272,20 @@ pub async fn put_migration(
                     "сначала нужна запись ключа",
                 ));
             }
-            // Смена ключа — только на следующее поколение.
-            if m.to_epoch != 0 && m.to_epoch != vault::key_epoch(c)? + 1 {
-                return Err(ApiError::conflict(
-                    "bad_epoch",
-                    "смена ключа — только на следующее поколение",
-                ));
+            // Смена ключа — только на следующее поколение, и только после записи
+            // ключа этого поколения: устройство, сменившее ключ, пишет её первой.
+            // Без неё маркер ставил бы любой токен — а purge по нему стирает всё
+            // прежнее поколение.
+            if m.to_epoch != 0 {
+                let record_epoch = vault::meta_blob(c, "vault_key")?
+                    .and_then(|r| pb::VaultKeyRecord::decode(&r[..]).ok())
+                    .map_or(0, |r| r.key_epoch);
+                if m.to_epoch != vault::key_epoch(c)? + 1 || record_epoch != m.to_epoch {
+                    return Err(ApiError::conflict(
+                        "bad_epoch",
+                        "смена ключа — только на следующее поколение, после записи его ключа",
+                    ));
+                }
             }
             // Повтор от того же устройства — no-op: маркер не перезаписывается чужим.
             if let Some(existing) = vault::meta_blob(c, "migration")? {
@@ -284,13 +326,27 @@ pub async fn purge_migration(
             if let PurgeOutcome::Done { hashes, .. } = &out {
                 // Открытые блобы стираются сразу: ждать gc незачем.
                 remove_unreferenced(c, &v.blobs, hashes, None)?;
+                crate::quota::recount_quarantine(c, &v.blobs)?;
                 crate::db::truncate_wal(c)?;
             }
             Ok(out)
         })
         .await?;
     match out {
-        PurgeOutcome::Done { purged, .. } => Ok(Proto(pb::PurgeResult { purged })),
+        PurgeOutcome::Done { purged, .. } => {
+            log_purge(&a, "migration", purged, None);
+            Ok(Proto(pb::PurgeResult { purged }))
+        }
+        PurgeOutcome::BadSeq => Err(ApiError::bad_request(
+            "bad_seq",
+            "max_seq впереди головы лога",
+        )),
+        PurgeOutcome::Incomplete { source, target } => Err(ApiError::conflict(
+            "migration_incomplete",
+            format!(
+                "перезалито {target} записей из {source}: стирать прежние рано, перезалейте их"
+            ),
+        )),
         PurgeOutcome::NoMigration => Err(ApiError::conflict("no_migration", "миграция не начата")),
         PurgeOutcome::PlaintextChanged => Err(ApiError::conflict(
             "plaintext_changed",

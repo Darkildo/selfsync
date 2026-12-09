@@ -221,6 +221,8 @@ export function noticeText(n: Notice): string | null {
       return t("notice.encryptionMismatch");
     case "massDelete":
       return t("notice.massDelete", { count: n.count, total: n.total });
+    case "remoteMassDelete":
+      return t("notice.remoteMassDelete", { count: n.count, total: n.total });
     case "settingsOverwritten": {
       // Полный список — в журнале (showNotice), здесь — начало.
       const paths = [...n.keptLocal, ...n.keptRemote].sort();

@@ -81,7 +81,7 @@ impl Config {
     /// Сохранить (токен внутри — только владельцу).
     pub fn save(&self, dir: &Path) -> anyhow::Result<()> {
         let p = Self::path(dir);
-        std::fs::create_dir_all(p.parent().unwrap_or(dir))?;
+        ensure_state_dir(p.parent().unwrap_or(dir))?;
         write_private(&p, toml::to_string_pretty(self)?.as_bytes())
     }
 
@@ -108,6 +108,23 @@ impl Config {
             ..EngineConfig::default()
         }
     }
+}
+
+/// Служебный каталог: только владельцу, и `git add -A` в папке (хук `--exec`
+/// с коммитом в git) не заберёт из него токен и ключ — внутри `.gitignore` с `*`.
+pub fn ensure_state_dir(state: &Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(state)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Не везде получится (vfat, exFAT, CIFS): это страховка, а не условие запуска.
+        let _ = std::fs::set_permissions(state, std::fs::Permissions::from_mode(0o700));
+    }
+    let ignore = state.join(".gitignore");
+    if !ignore.exists() {
+        let _ = std::fs::write(&ignore, "# selfsync: токен и ключ не для git\n*\n");
+    }
+    Ok(())
 }
 
 /// Файл с правами 0600 (токен, ключ).

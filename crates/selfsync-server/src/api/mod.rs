@@ -164,12 +164,20 @@ async fn auth(State(st): State<AppState>, mut req: Request, next: Next) -> Respo
         .filter(|s| !s.is_empty());
     let found = st
         .server_db(move |c| {
-            if let Some(secs) = throttle::check_now(c, &keys)? {
-                return Err(ApiError::too_many(secs));
-            }
+            // Сначала токен, потом блокировка: действующий токен блокировка не
+            // останавливает. Иначе любой без токена, подбирая неверные с адреса,
+            // общего с настоящими устройствами (прокси без SELFSYNC_TRUSTED_PROXY,
+            // unix-сокет — ключ `auth:*`, NAT), отрезал бы их всех от синка.
+            // Перебору это не помогает: токен — 256 бит, а неверный во время
+            // блокировки по-прежнему получает 429.
             let dev = crate::db::server::authenticate(c, &token)?;
             match &dev {
-                None => throttle::fail_now(c, &keys)?,
+                None => {
+                    if let Some(secs) = throttle::check_now(c, &keys)? {
+                        return Err(ApiError::too_many(secs));
+                    }
+                    throttle::fail_now(c, &keys)?
+                }
                 Some(d) => {
                     if let Some(cl) = client.as_deref()
                         && cl != d.client
@@ -245,6 +253,17 @@ async fn auth(State(st): State<AppState>, mut req: Request, next: Next) -> Respo
     resp
 }
 
+/// Путь для журнала. Код присоединения в `/join/<код>` — секрет: по нему
+/// выдаётся токен устройства, а журнал читают и те, кому vault не доверен
+/// (`journalctl`, сборщики логов). Код заменяется многоточием.
+fn log_path(path: &str) -> std::borrow::Cow<'_, str> {
+    if path.starts_with("/join/") && path.len() > "/join/".len() {
+        "/join/…".into()
+    } else {
+        path.into()
+    }
+}
+
 /// Снимает счётчик запросов в обработке, даже если обработчик упал.
 struct InFlight<'a>(&'a AppState);
 
@@ -295,6 +314,7 @@ async fn access(State(st): State<AppState>, req: Request, next: Next) -> Respons
     let code = err.map(|e| e.code);
     let detail = err.and_then(|e| e.detail.as_deref());
     // Пути API не содержат имён файлов (они в теле), токены и пароли не логируются.
+    let path = log_path(&path);
     if path == "/v1/health" || is_metrics {
         tracing::debug!(%method, %path, status, ms, "request");
     } else {
@@ -372,4 +392,17 @@ pub fn public_base(st: &AppState, headers: &HeaderMap) -> String {
         .and_then(|v| v.to_str().ok())
         .unwrap_or("http");
     format!("{proto}://{host}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::log_path;
+
+    #[test]
+    fn join_code_not_logged() {
+        assert_eq!(log_path("/join/abcd1234efgh5678"), "/join/…");
+        assert_eq!(log_path("/join/"), "/join/");
+        assert_eq!(log_path("/v1/join/redeem"), "/v1/join/redeem");
+        assert_eq!(log_path("/v1/changes"), "/v1/changes");
+    }
 }

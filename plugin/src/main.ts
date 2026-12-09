@@ -575,18 +575,19 @@ export default class SelfsyncPlugin extends Plugin {
       this.migrationNotice?.hide();
       this.migrationNotice = undefined;
     }
-    const sticky = n.kind === "conflict" || n.kind === "wrongPassword" || n.kind === "massDelete";
+    const sticky = n.kind === "conflict" || n.kind === "wrongPassword" || n.kind === "massDelete" || n.kind === "remoteMassDelete";
     const shown = new Notice(text, sticky ? 0 : 8000);
     if (n.kind === "conflict") shown.messageEl.onClickEvent(() => new ConflictsModal(this.app, this).open());
-    if (n.kind === "massDelete") shown.messageEl.onClickEvent(() => void this.allowDeletes(n.count));
+    if (n.kind === "massDelete") shown.messageEl.onClickEvent(() => void this.allowDeletes(t("massDelete.confirm", { count: n.count }), t("massDelete.action")));
+    if (n.kind === "remoteMassDelete") shown.messageEl.onClickEvent(() => void this.allowDeletes(t("remoteMassDelete.confirm", { count: n.count }), t("remoteMassDelete.action")));
     // На телефоне нет строки состояния: пароль вводят отсюда или из настроек.
     if (n.kind === "needPassword") shown.messageEl.onClickEvent(() => this.askPassword());
   }
 
   /** Синк остановился перед массовым удалением: удалить на всех устройствах только
    *  после явного подтверждения. */
-  private async allowDeletes(count: number): Promise<void> {
-    if (!(await confirm(this.app, t("massDelete.confirm", { count }), t("massDelete.action")))) return;
+  private async allowDeletes(question: string, action: string): Promise<void> {
+    if (!(await confirm(this.app, question, action))) return;
     const res = await this.runner?.command({ type: "allowDeletes" });
     if (res?.type === "error") new Notice(t("notice.error", { message: res.message }));
   }

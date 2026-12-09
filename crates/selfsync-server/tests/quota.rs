@@ -307,8 +307,12 @@ async fn history_purge_frees_space() {
     let h: pb::HistoryResponse = s.get(&format!("/v1/history?path={q}"), &t).await.proto();
     assert_eq!(h.revisions.iter().map(|r| r.rev).collect::<Vec<_>>(), [3]);
     let old = Hash::of(&blob::encode(b"one", None));
-    assert!(!s.state.vault("notes").unwrap().blobs.exists(&old));
+    // Блоб — в карантине до конца срока, но квота его уже не считает.
+    assert!(s.state.vault("notes").unwrap().blobs.exists(&old));
     let freed = 2 * blob::encode(b"one", None).len() as u64;
+    assert_eq!(state(&s, &t).await.used_bytes, used - freed);
+    selfsync_server::cmd::vault_drop_purges(s.config(), "notes", None).unwrap();
+    assert!(!s.state.vault("notes").unwrap().blobs.exists(&old));
     assert_eq!(state(&s, &t).await.used_bytes, used - freed);
 
     // Удалённый файл: последняя живая версия остаётся — её восстанавливают из корзины.

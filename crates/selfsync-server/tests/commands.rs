@@ -183,11 +183,18 @@ async fn sweep_erases_expired_deleted_files() {
         d.items[0].entry.as_ref().unwrap().path,
         Some(p("recent.md"))
     );
+    // tombstone старше окна хранения — в карантин: окно хранения меняет любой
+    // токен с правом записи, так что и sweep не стирает сразу
+    assert_eq!(v.blobs.list().unwrap().len(), 2, "блоб в карантине");
+    let later = selfsync_server::db::now_ms() + s.config().purge_grace_ms() + 1;
+    selfsync_server::sweep::sweep_vault(s.config(), "notes", later).unwrap();
     assert_eq!(
         v.blobs.list().unwrap().len(),
         1,
         "блоб стёртого файла удалён"
     );
+    let d: pb::DeletedResponse = s.get("/v1/deleted", &t).await.proto();
+    assert_eq!(d.items.len(), 1, "свежий tombstone ещё в корзине");
 }
 
 #[tokio::test]
