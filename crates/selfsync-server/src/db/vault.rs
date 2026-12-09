@@ -67,6 +67,55 @@ CREATE INDEX uploads_hash ON uploads(hash);
 -- Блобы, которые `verify` нашёл битыми или отсутствующими: их просят у устройств.
 CREATE TABLE wanted_blobs (hash BLOB PRIMARY KEY, since INTEGER NOT NULL) WITHOUT ROWID;
 ",
+    "
+-- Отложенное стирание: окончательное удаление (корзина, история, sweep)
+-- сначала переносит строки сюда, блобы остаются на диске. Через
+-- SELFSYNC_PURGE_GRACE_DAYS их стирает sweep; до этого администратор может
+-- вернуть их (`selfsync vault restore-purge`). Иначе любой токен с правом записи
+-- стёр бы vault безвозвратно.
+CREATE TABLE purges (
+  id         INTEGER PRIMARY KEY,
+  at         INTEGER NOT NULL,
+  kind       TEXT NOT NULL,
+  device     INTEGER NOT NULL,
+  -- Байты блобов, которые держит только это стирание (`recount_quarantine`):
+  -- квота их не считает, иначе очистка не освобождала бы место до конца срока.
+  bytes      INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE purged_files (
+  purge        INTEGER NOT NULL,
+  path         BLOB NOT NULL,
+  rev          INTEGER NOT NULL,
+  seq          INTEGER NOT NULL,
+  hash         BLOB,
+  size         INTEGER NOT NULL,
+  mtime        INTEGER NOT NULL,
+  deleted      INTEGER NOT NULL,
+  deleted_at   INTEGER,
+  folder       INTEGER NOT NULL,
+  renamed_from BLOB,
+  renamed_to   BLOB,
+  updated_by   INTEGER NOT NULL,
+  PRIMARY KEY (purge, path)
+) WITHOUT ROWID;
+CREATE TABLE purged_revisions (
+  purge        INTEGER NOT NULL,
+  path         BLOB NOT NULL,
+  rev          INTEGER NOT NULL,
+  hash         BLOB,
+  size         INTEGER NOT NULL,
+  mtime        INTEGER NOT NULL,
+  seq          INTEGER NOT NULL,
+  updated_by   INTEGER NOT NULL,
+  deleted      INTEGER NOT NULL,
+  folder       INTEGER NOT NULL,
+  renamed_from BLOB,
+  created_at   INTEGER NOT NULL,
+  PRIMARY KEY (purge, path, rev)
+) WITHOUT ROWID;
+CREATE INDEX purged_files_hash ON purged_files(hash) WHERE hash IS NOT NULL;
+CREATE INDEX purged_revisions_hash ON purged_revisions(hash) WHERE hash IS NOT NULL;
+",
 ];
 
 pub fn migrate_vault(c: &mut Connection) -> rusqlite::Result<()> {
@@ -883,6 +932,108 @@ fn path_hashes(tx: &Connection, path: &[u8]) -> rusqlite::Result<Vec<Vec<u8>>> {
     rows.collect()
 }
 
+// ---------------------------------------------------------------------------
+// Отложенное стирание
+// ---------------------------------------------------------------------------
+
+const REV_COLS: &str =
+    "path, rev, hash, size, mtime, seq, updated_by, deleted, folder, renamed_from, created_at";
+
+/// Окончательное удаление не сразу: строки — в карантин (`purges`), блобы остаются
+/// на диске до конца срока. `None` там, где принимается `Option<&Quarantine>`, —
+/// стирать сразу (`SELFSYNC_PURGE_GRACE_DAYS=0`).
+#[derive(Debug, Clone, Copy)]
+pub struct Quarantine {
+    pub now: i64,
+    /// Кто стёр: устройство, `0` — сам сервер (sweep).
+    pub device: u32,
+}
+
+/// Вид стирания в карантине.
+pub mod purge_kind {
+    /// Очистка корзины с устройства.
+    pub const DELETED: &str = "deleted";
+    /// Очистка истории файла с устройства.
+    pub const HISTORY: &str = "history";
+    /// Sweeper: tombstone'ы старше окна хранения.
+    pub const SWEEP: &str = "sweep";
+}
+
+#[derive(Clone, Copy)]
+enum Table {
+    Files,
+    Revisions,
+}
+
+impl Table {
+    fn name(self) -> &'static str {
+        match self {
+            Table::Files => "files",
+            Table::Revisions => "revisions",
+        }
+    }
+
+    fn cols(self) -> &'static str {
+        match self {
+            Table::Files => FILE_COLS,
+            Table::Revisions => REV_COLS,
+        }
+    }
+}
+
+/// Одна операция стирания: запись в `purges` заводится при первой убранной строке.
+struct Stash<'q> {
+    q: Option<&'q Quarantine>,
+    kind: &'static str,
+    id: Option<i64>,
+}
+
+impl<'q> Stash<'q> {
+    fn new(q: Option<&'q Quarantine>, kind: &'static str) -> Self {
+        Stash { q, kind, id: None }
+    }
+
+    /// Убирает строки таблицы по условию: в карантин (если он включён) и из таблицы.
+    fn take(
+        &mut self,
+        tx: &Connection,
+        t: Table,
+        cond: &str,
+        p: &[&dyn rusqlite::ToSql],
+    ) -> rusqlite::Result<usize> {
+        let (name, cols) = (t.name(), t.cols());
+        if let Some(q) = self.q {
+            let n: i64 = tx.query_row(
+                &format!("SELECT COUNT(*) FROM {name} WHERE {cond}"),
+                p,
+                |r| r.get(0),
+            )?;
+            if n == 0 {
+                return Ok(0);
+            }
+            let id = match self.id {
+                Some(id) => id,
+                None => {
+                    tx.execute(
+                        "INSERT INTO purges (at, kind, device) VALUES (?1, ?2, ?3)",
+                        params![q.now, self.kind, q.device],
+                    )?;
+                    let id = tx.last_insert_rowid();
+                    self.id = Some(id);
+                    id
+                }
+            };
+            tx.execute(
+                &format!(
+                    "INSERT OR REPLACE INTO purged_{name} (purge, {cols}) SELECT {id}, {cols} FROM {name} WHERE {cond}"
+                ),
+                p,
+            )?;
+        }
+        tx.execute(&format!("DELETE FROM {name} WHERE {cond}"), p)
+    }
+}
+
 /// Окончательно стирает выбранные tombstone'ы вместе с историей. `seqs` — пусто или
 /// по одному на путь: стирается только tombstone с этим seq (его и показали
 /// пользователю; восстановленный или удалённый заново путь остаётся). Возвращает
@@ -891,9 +1042,11 @@ pub fn purge_deleted(
     c: &mut Connection,
     paths: &[Vec<u8>],
     seqs: &[u64],
+    q: Option<&Quarantine>,
 ) -> rusqlite::Result<(u64, Vec<Vec<u8>>)> {
     let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let res = purge_in(&tx, paths, seqs)?;
+    let mut stash = Stash::new(q, purge_kind::DELETED);
+    let res = purge_in(&tx, paths, seqs, &mut stash)?;
     tx.commit()?;
     Ok(res)
 }
@@ -904,6 +1057,7 @@ fn purge_in(
     tx: &Connection,
     paths: &[Vec<u8>],
     seqs: &[u64],
+    stash: &mut Stash<'_>,
 ) -> rusqlite::Result<(u64, Vec<Vec<u8>>)> {
     let mut n = 0;
     let mut hashes = Vec::new();
@@ -914,8 +1068,8 @@ fn purge_in(
             && seqs.get(i).is_none_or(|&want| want == row.seq)
         {
             hashes.extend(path_hashes(tx, p)?);
-            tx.execute("DELETE FROM revisions WHERE path = ?1", params![p])?;
-            tx.execute("DELETE FROM files WHERE path = ?1", params![p])?;
+            stash.take(tx, Table::Revisions, "path = ?1", &[p])?;
+            stash.take(tx, Table::Files, "path = ?1", &[p])?;
             max_seq = max_seq.max(row.seq);
             n += 1;
         }
@@ -930,6 +1084,7 @@ pub fn purge_history(
     c: &mut Connection,
     path: &[u8],
     before_rev: u64,
+    q: Option<&Quarantine>,
 ) -> rusqlite::Result<(u64, Vec<Vec<u8>>)> {
     let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let Some(row) = get_file(&tx, path)? else {
@@ -950,9 +1105,12 @@ pub fn purge_history(
         st.query_map(params![path, before, keep[0], keep[1]], |r| r.get(0))?
             .collect::<Result<_, _>>()?
     };
-    let n = tx.execute(
-        "DELETE FROM revisions WHERE path = ?1 AND rev < ?2 AND rev NOT IN (?3, ?4)",
-        params![path, before, keep[0], keep[1]],
+    let mut stash = Stash::new(q, purge_kind::HISTORY);
+    let n = stash.take(
+        &tx,
+        Table::Revisions,
+        "path = ?1 AND rev < ?2 AND rev NOT IN (?3, ?4)",
+        &[&path, &before, &keep[0], &keep[1]],
     )?;
     tx.commit()?;
     Ok((n as u64, hashes))
@@ -968,13 +1126,14 @@ fn bump_purged_seq(tx: &Connection, s: u64) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Sweeper: стирает tombstone'ы старше окна хранения. Источники переименований
-/// (их история — начало истории переехавшего файла) оставляются `gc`.
+/// Sweeper: стирает tombstone'ы старше окна хранения (в карантин, если `grace_ms`
+/// больше нуля) и карантин старше `grace_ms`. Источники переименований (их
+/// история — начало истории переехавшего файла) оставляются `gc`.
 ///
 /// Выборка и стирание — в одной транзакции записи: иначе путь, восстановленный и
 /// снова удалённый между ними, стёрся бы вместе со свежим tombstone'ом раньше
 /// окна хранения.
-pub fn sweep(c: &mut Connection, now: i64) -> rusqlite::Result<(u64, Vec<Vec<u8>>)> {
+pub fn sweep(c: &mut Connection, now: i64, grace_ms: i64) -> rusqlite::Result<(u64, Vec<Vec<u8>>)> {
     let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let retention = i64::from(retention_days(&tx)?) * DAY_MS;
     let cutoff = now - retention;
@@ -985,20 +1144,235 @@ pub fn sweep(c: &mut Connection, now: i64) -> rusqlite::Result<(u64, Vec<Vec<u8>
         st.query_map(params![cutoff], |r| r.get(0))?
             .collect::<Result<_, _>>()?
     };
-    let res = purge_in(&tx, &paths, &[])?;
+    let q = Quarantine { now, device: 0 };
+    let mut stash = Stash::new((grace_ms > 0).then_some(&q), purge_kind::SWEEP);
+    let (n, mut hashes) = purge_in(&tx, &paths, &[], &mut stash)?;
+    hashes.extend(drop_purges_in(&tx, PurgeSel::Before(now - grace_ms))?.1);
     set_meta_int(&tx, "last_sweep", now)?;
     tx.commit()?;
-    Ok(res)
+    Ok((n, hashes))
 }
 
-/// Ссылается ли кто-нибудь на блоб.
+/// Ссылается ли кто-нибудь на блоб (карантин тоже: его ещё могут вернуть).
 pub fn blob_referenced(c: &Connection, hash: &[u8]) -> rusqlite::Result<bool> {
     let n: i64 = c.query_row(
-        "SELECT (SELECT COUNT(*) FROM files WHERE hash = ?1) + (SELECT COUNT(*) FROM revisions WHERE hash = ?1)",
+        "SELECT (SELECT COUNT(*) FROM files WHERE hash = ?1) + (SELECT COUNT(*) FROM revisions WHERE hash = ?1)
+           + (SELECT COUNT(*) FROM purged_files WHERE hash = ?1)
+           + (SELECT COUNT(*) FROM purged_revisions WHERE hash = ?1)",
         params![hash],
         |r| r.get(0),
     )?;
     Ok(n > 0)
+}
+
+/// Пересчитывает, сколько места держит каждое стирание в карантине: блобы, на
+/// которые больше никто не ссылается (общий для двух стираний — на счёт
+/// раннего). `size` — размер блоба на диске. Возвращает сумму.
+pub fn recount_quarantine(c: &Connection, size: &dyn Fn(&[u8]) -> u64) -> rusqlite::Result<u64> {
+    let rows: Vec<(Vec<u8>, i64)> = {
+        let mut st = c.prepare(
+            "SELECT hash, MIN(purge) FROM (
+               SELECT hash, purge FROM purged_files WHERE hash IS NOT NULL
+               UNION ALL SELECT hash, purge FROM purged_revisions WHERE hash IS NOT NULL)
+             WHERE hash NOT IN (SELECT hash FROM files WHERE hash IS NOT NULL)
+               AND hash NOT IN (SELECT hash FROM revisions WHERE hash IS NOT NULL)
+             GROUP BY hash",
+        )?;
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?
+    };
+    let mut per: std::collections::BTreeMap<i64, u64> = std::collections::BTreeMap::new();
+    for (h, id) in rows {
+        *per.entry(id).or_default() += size(&h);
+    }
+    c.execute("UPDATE purges SET bytes = 0", [])?;
+    let mut total = 0u64;
+    for (id, b) in per {
+        c.execute(
+            "UPDATE purges SET bytes = ?1 WHERE id = ?2",
+            params![i(b), id],
+        )?;
+        total = total.saturating_add(b);
+    }
+    Ok(total)
+}
+
+/// Байты карантина (их квота не считает).
+pub fn quarantine_bytes(c: &Connection) -> rusqlite::Result<u64> {
+    let n: i64 = c.query_row("SELECT COALESCE(SUM(bytes), 0) FROM purges", [], |r| {
+        r.get(0)
+    })?;
+    Ok(u(n))
+}
+
+/// Хэши блобов в карантине (для `gc`: они не мусор, пока их можно вернуть).
+pub fn purged_hashes(c: &Connection) -> rusqlite::Result<Vec<Vec<u8>>> {
+    let mut st = c.prepare(
+        "SELECT hash FROM purged_files WHERE hash IS NOT NULL
+         UNION SELECT hash FROM purged_revisions WHERE hash IS NOT NULL",
+    )?;
+    st.query_map([], |r| r.get(0))?.collect()
+}
+
+/// Одно стирание в карантине.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PurgeBatch {
+    pub id: i64,
+    pub at: i64,
+    pub kind: String,
+    pub device: u32,
+    pub files: u64,
+    pub revisions: u64,
+    /// Место, которое освободится со стиранием карантина.
+    pub bytes: u64,
+}
+
+/// Карантин, от старых стираний к новым.
+pub fn purges(c: &Connection) -> rusqlite::Result<Vec<PurgeBatch>> {
+    let mut st = c.prepare(
+        "SELECT id, at, kind, device,
+           (SELECT COUNT(*) FROM purged_files f WHERE f.purge = p.id),
+           (SELECT COUNT(*) FROM purged_revisions r WHERE r.purge = p.id), bytes
+         FROM purges p ORDER BY id",
+    )?;
+    st.query_map([], |r| {
+        Ok(PurgeBatch {
+            id: r.get(0)?,
+            at: r.get(1)?,
+            kind: r.get(2)?,
+            device: r.get(3)?,
+            files: u(r.get(4)?),
+            revisions: u(r.get(5)?),
+            bytes: u(r.get(6)?),
+        })
+    })?
+    .collect()
+}
+
+/// Какие стирания убрать из карантина.
+#[derive(Debug, Clone, Copy)]
+pub enum PurgeSel {
+    One(i64),
+    All,
+    /// Сделанные раньше этого момента (мс).
+    Before(i64),
+}
+
+impl PurgeSel {
+    fn cond(self) -> (String, i64) {
+        match self {
+            PurgeSel::One(id) => ("id = ?1".into(), id),
+            PurgeSel::All => ("?1 = ?1".into(), 0),
+            PurgeSel::Before(t) => ("at < ?1".into(), t),
+        }
+    }
+}
+
+fn drop_purges_in(tx: &Connection, sel: PurgeSel) -> rusqlite::Result<(u64, Vec<Vec<u8>>)> {
+    let (cond, v) = sel.cond();
+    let ids = format!("SELECT id FROM purges WHERE {cond}");
+    let hashes: Vec<Vec<u8>> = {
+        let mut st = tx.prepare(&format!(
+            "SELECT hash FROM purged_files WHERE hash IS NOT NULL AND purge IN ({ids})
+             UNION SELECT hash FROM purged_revisions WHERE hash IS NOT NULL AND purge IN ({ids})"
+        ))?;
+        st.query_map(params![v], |r| r.get(0))?
+            .collect::<Result<_, _>>()?
+    };
+    tx.execute(
+        &format!("DELETE FROM purged_files WHERE purge IN ({ids})"),
+        params![v],
+    )?;
+    tx.execute(
+        &format!("DELETE FROM purged_revisions WHERE purge IN ({ids})"),
+        params![v],
+    )?;
+    let n = tx.execute(&format!("DELETE FROM purges WHERE {cond}"), params![v])?;
+    Ok((n as u64, hashes))
+}
+
+/// Стереть карантин сразу (освободить место). Возвращает (стираний, хэши для
+/// уборки блобов).
+pub fn drop_purges(c: &mut Connection, sel: PurgeSel) -> rusqlite::Result<(u64, Vec<Vec<u8>>)> {
+    let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let res = drop_purges_in(&tx, sel)?;
+    tx.commit()?;
+    Ok(res)
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct RestoreReport {
+    pub files: u64,
+    pub revisions: u64,
+    /// Пути, занятые с тех пор новыми файлами: их строки не возвращены.
+    pub skipped_files: u64,
+    pub skipped_revisions: u64,
+    /// Хэши невозвращённых строк — для уборки блобов.
+    pub hashes: Vec<Vec<u8>>,
+}
+
+/// Вернуть стирание из карантина. Путь, занятый с тех пор новым файлом, не
+/// трогается. Возвращённые строки получают прежние `seq` — меньше курсоров
+/// устройств, поэтому база получает новое поколение: устройства сделают полную
+/// сверку и увидят вернувшиеся файлы. Вернувшиеся в корзину получают окно
+/// хранения заново с `now`: иначе sweep тут же стёр бы их снова.
+pub fn restore_purge(
+    c: &mut Connection,
+    id: i64,
+    now: i64,
+) -> rusqlite::Result<Option<RestoreReport>> {
+    let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let found: Option<i64> = tx
+        .query_row("SELECT id FROM purges WHERE id = ?1", params![id], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    if found.is_none() {
+        return Ok(None);
+    }
+    let mut rep = RestoreReport::default();
+    let total_files: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM purged_files WHERE purge = ?1",
+        params![id],
+        |r| r.get(0),
+    )?;
+    let total_revs: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM purged_revisions WHERE purge = ?1",
+        params![id],
+        |r| r.get(0),
+    )?;
+    rep.files = tx.execute(
+        &format!(
+            "INSERT OR IGNORE INTO files ({FILE_COLS}) SELECT {FILE_COLS} FROM purged_files p
+             WHERE p.purge = ?1 AND NOT EXISTS (SELECT 1 FROM files f WHERE f.path = p.path)"
+        ),
+        params![id],
+    )? as u64;
+    // Ревизии — только к своему файлу: к вернувшейся строке или к той, что стояла
+    // при стирании истории (её ревизия не меньше стёртых). К новому файлу на том же
+    // пути чужая история не приклеивается.
+    rep.revisions = tx.execute(
+        &format!(
+            "INSERT OR IGNORE INTO revisions ({REV_COLS}) SELECT {REV_COLS} FROM purged_revisions p
+             WHERE p.purge = ?1 AND EXISTS (
+               SELECT 1 FROM files f WHERE f.path = p.path AND f.rev >= p.rev AND (
+                 f.seq = (SELECT pf.seq FROM purged_files pf WHERE pf.purge = ?1 AND pf.path = p.path)
+                 OR NOT EXISTS (SELECT 1 FROM purged_files pf WHERE pf.purge = ?1 AND pf.path = p.path)))"
+        ),
+        params![id],
+    )? as u64;
+    tx.execute(
+        "UPDATE files SET deleted_at = ?2 WHERE deleted = 1 AND EXISTS (
+           SELECT 1 FROM purged_files p WHERE p.purge = ?1 AND p.path = files.path AND p.seq = files.seq)",
+        params![id, now],
+    )?;
+    rep.skipped_files = u(total_files) - rep.files;
+    rep.skipped_revisions = u(total_revs) - rep.revisions;
+    let (_, hashes) = drop_purges_in(&tx, PurgeSel::One(id))?;
+    rep.hashes = hashes;
+    new_generation(&tx)?;
+    tx.commit()?;
+    Ok(Some(rep))
 }
 
 pub fn stats(c: &Connection) -> rusqlite::Result<pb::Stats> {
@@ -1082,16 +1456,36 @@ pub enum PurgeOutcome {
     NoMigration,
     /// Открытая запись изменилась после снимка миграции.
     PlaintextChanged,
+    /// `max_seq` впереди головы лога.
+    BadSeq,
+    /// Записей целевого режима заметно меньше живых исходных: перезаливка не
+    /// сделана, стирание исходных потеряло бы данные.
+    Incomplete {
+        source: u64,
+        target: u64,
+    },
 }
+
+/// Доля перезалитых записей, без которой открытые не стираются (в процентах).
+/// Не 100: записи, чей блоб пропал на сервере, перезалить нечем.
+pub const MIGRATION_MIN_SHARE: u64 = 90;
 
 /// Стирает записи, оставшиеся от прежнего режима, и их историю после перезаливки:
 /// при включении шифрования — открытые, при смене ключа — всё, что не в целевом
 /// поколении. Смена ключа заодно записывает новое поколение.
+///
+/// Стирается сразу, без карантина: в этом смысл и включения шифрования (на
+/// сервере не остаётся открытого текста), и смены ключа (не остаётся того, что
+/// открывает прежний ключ). Поэтому — только после перезаливки: маркер ставит
+/// любой токен с правом записи, и без проверки purge стёр бы vault безвозвратно.
 pub fn purge_plaintext(c: &mut Connection, max_seq: u64) -> rusqlite::Result<PurgeOutcome> {
     let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let Some(marker) = migration_marker(&tx)? else {
         return Ok(PurgeOutcome::NoMigration);
     };
+    if max_seq > current_seq(&tx)? {
+        return Ok(PurgeOutcome::BadSeq);
+    }
     // Устаревшее — по байтам режима в начале пути: открытые начинаются с 0x00,
     // поколения ключа — со своего префикса (`mode_prefix`).
     let (pred, prefix) = if marker.to_epoch == 0 {
@@ -1110,6 +1504,22 @@ pub fn purge_plaintext(c: &mut Connection, max_seq: u64) -> rusqlite::Result<Pur
     if newer > 0 {
         return Ok(PurgeOutcome::PlaintextChanged);
     }
+    // Перезаливка — запись целевого режима на каждый живой исходный путь.
+    // Удалённые целевые тоже считаются: файл, удалённый посреди перешифровки, уже
+    // перезалит, а его исходная запись ещё жива.
+    let (source, target): (i64, i64) = tx.query_row(
+        &format!(
+            "SELECT COALESCE(SUM(({pred}) AND deleted = 0), 0), COALESCE(SUM(NOT ({pred})), 0)
+             FROM files"
+        )
+        .replace("?2", "?1"),
+        params![prefix],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let (source, target) = (u(source), u(target));
+    if target * 100 < source * MIGRATION_MIN_SHARE {
+        return Ok(PurgeOutcome::Incomplete { source, target });
+    }
     let hashes: Vec<Vec<u8>> = {
         let mut st = tx.prepare(&format!(
             "SELECT DISTINCT hash FROM revisions WHERE {} AND hash IS NOT NULL",
@@ -1126,12 +1536,10 @@ pub fn purge_plaintext(c: &mut Connection, max_seq: u64) -> rusqlite::Result<Pur
         params![prefix],
         |r| r.get(0),
     )?;
-    let purged = tx.execute(
-        &format!("DELETE FROM files WHERE {}", pred.replace("?2", "?1")),
-        params![prefix],
-    )?;
+    let cond = pred.replace("?2", "?1");
+    let purged = tx.execute(&format!("DELETE FROM files WHERE {cond}"), params![prefix])?;
     tx.execute(
-        &format!("DELETE FROM revisions WHERE {}", pred.replace("?2", "?1")),
+        &format!("DELETE FROM revisions WHERE {cond}"),
         params![prefix],
     )?;
     bump_purged_seq(&tx, u(max_purged))?;
@@ -1464,6 +1872,27 @@ mod tests {
         assert_eq!(put_vault_key(&mut c, b"rec2", 1).unwrap(), Some(2));
     }
 
+    /// Зашифрованная запись: путь из одного сегмента `seg`, блоб `h`.
+    fn enc_put(seg: u8, h: u8) -> pb::Op {
+        enc_put_epoch(seg, h, 0)
+    }
+
+    fn enc_put_epoch(seg: u8, h: u8, key_epoch: u32) -> pb::Op {
+        pb::Op {
+            kind: Some(pb::op::Kind::Put(pb::Put {
+                path: Some(pb::Path {
+                    segments: vec![vec![seg; 32]],
+                    encrypted: true,
+                    key_epoch,
+                }),
+                base_rev: 0,
+                hash: vec![h; 32],
+                size: 1,
+                mtime: 0,
+            })),
+        }
+    }
+
     #[test]
     fn purge_plaintext_guard() {
         let mut c = db();
@@ -1473,25 +1902,13 @@ mod tests {
             PurgeOutcome::NoMigration
         );
         set_migration(&c, &pb::MigrationMarker::default()).unwrap();
-        let enc = pb::Op {
-            kind: Some(pb::op::Kind::Put(pb::Put {
-                path: Some(pb::Path {
-                    segments: vec![vec![9; 32]],
-                    encrypted: true,
-                    key_epoch: 0,
-                }),
-                base_rev: 0,
-                hash: vec![7; 32],
-                size: 1,
-                mtime: 0,
-            })),
-        };
-        run(&mut c, vec![enc]);
+        run(&mut c, vec![enc_put(9, 7)]);
         // открытый файл записан после снимка (seq 1 > max_seq 0)
         assert_eq!(
             purge_plaintext(&mut c, 0).unwrap(),
             PurgeOutcome::PlaintextChanged
         );
+        assert_eq!(purge_plaintext(&mut c, 3).unwrap(), PurgeOutcome::BadSeq);
         match purge_plaintext(&mut c, 2).unwrap() {
             PurgeOutcome::Done { purged, hashes } => {
                 assert_eq!(purged, 1);
@@ -1513,6 +1930,7 @@ mod tests {
         run(&mut c, vec![put("a.md", 0, 1)]);
         assert_eq!(put_vault_key(&mut c, b"rec", 0).unwrap(), Some(1));
         set_migration(&c, &pb::MigrationMarker::default()).unwrap();
+        run(&mut c, vec![enc_put(9, 7)]);
         assert!(matches!(
             purge_plaintext(&mut c, 1).unwrap(),
             PurgeOutcome::Done { .. }
@@ -1541,8 +1959,9 @@ mod tests {
         run(&mut c, vec![put(name, 1, 2)]);
         assert_eq!(put_vault_key(&mut c, b"rec", 0).unwrap(), Some(1));
         set_migration(&c, &pb::MigrationMarker::default()).unwrap();
+        run(&mut c, vec![enc_put(9, 7)]);
         assert!(matches!(
-            purge_plaintext(&mut c, 10).unwrap(),
+            purge_plaintext(&mut c, 2).unwrap(),
             PurgeOutcome::Done { .. }
         ));
         crate::db::truncate_wal(&c).unwrap();
@@ -1561,7 +1980,7 @@ mod tests {
         run(&mut c, vec![put("a.md", 0, 1), put("b.md", 0, 2)]);
         run(&mut c, vec![del("a.md", 1), ren("b.md", "c.md", 1)]);
         let far = 1000 + 31 * DAY_MS;
-        let (n, hashes) = sweep(&mut c, far).unwrap();
+        let (n, hashes) = sweep(&mut c, far, 0).unwrap();
         assert_eq!(n, 1);
         assert_eq!(hashes, vec![vec![1u8; 32]]);
         assert!(
@@ -1578,5 +1997,202 @@ mod tests {
         assert!(!blob_referenced(&c, &[1; 32]).unwrap());
         assert!(blob_referenced(&c, &[2; 32]).unwrap());
         assert_eq!(meta_int(&c, "last_sweep").unwrap(), Some(far));
+    }
+
+    fn key(path: &str) -> Vec<u8> {
+        canonical_encode(&p(path))
+    }
+
+    const Q: Quarantine = Quarantine {
+        now: 5000,
+        device: 7,
+    };
+
+    #[test]
+    fn purge_goes_to_quarantine_and_back() {
+        let mut c = db();
+        run(&mut c, vec![put("a.md", 0, 1)]);
+        run(&mut c, vec![put("a.md", 1, 2)]);
+        run(&mut c, vec![del("a.md", 2)]);
+        let revs = history(&c, &key("a.md")).unwrap().len() as u64;
+        let g = generation(&c).unwrap();
+        let (n, hashes) = purge_deleted(&mut c, &[key("a.md")], &[], Some(&Q)).unwrap();
+        assert_eq!(n, 1);
+        assert!(get_file(&c, &key("a.md")).unwrap().is_none());
+        assert!(history(&c, &key("a.md")).unwrap().is_empty());
+        assert!(!hashes.is_empty());
+        for h in &hashes {
+            assert!(blob_referenced(&c, h).unwrap(), "блоб держит карантин");
+        }
+        let list = purges(&c).unwrap();
+        assert_eq!(
+            list,
+            vec![PurgeBatch {
+                id: list[0].id,
+                at: 5000,
+                kind: "deleted".into(),
+                device: 7,
+                files: 1,
+                revisions: revs,
+                bytes: 0,
+            }]
+        );
+        let r = restore_purge(&mut c, list[0].id, 9000).unwrap().unwrap();
+        assert_eq!((r.files, r.revisions, r.skipped_files), (1, revs, 0));
+        assert!(get_file(&c, &key("a.md")).unwrap().unwrap().deleted);
+        assert_eq!(history(&c, &key("a.md")).unwrap().len() as u64, revs);
+        assert_ne!(generation(&c).unwrap(), g, "устройства сверятся заново");
+        assert!(purges(&c).unwrap().is_empty());
+        assert!(restore_purge(&mut c, list[0].id, 9000).unwrap().is_none());
+    }
+
+    /// Путь, занятый новым файлом после стирания, не перезаписывается, и чужая
+    /// история к новому файлу не приклеивается.
+    #[test]
+    fn restore_skips_reused_path() {
+        let mut c = db();
+        run(&mut c, vec![put("a.md", 0, 1)]);
+        run(&mut c, vec![del("a.md", 1)]);
+        purge_deleted(&mut c, &[key("a.md")], &[], Some(&Q)).unwrap();
+        run(&mut c, vec![put("a.md", 0, 3)]);
+        let id = purges(&c).unwrap()[0].id;
+        let r = restore_purge(&mut c, id, 9000).unwrap().unwrap();
+        assert_eq!((r.files, r.revisions, r.skipped_files), (0, 0, 1));
+        let f = get_file(&c, &key("a.md")).unwrap().unwrap();
+        assert_eq!(f.hash.as_deref(), Some(&[3u8; 32][..]));
+        assert_eq!(history(&c, &key("a.md")).unwrap().len(), 1);
+        assert!(r.hashes.contains(&vec![1u8; 32]));
+        assert!(!blob_referenced(&c, &[1; 32]).unwrap());
+    }
+
+    #[test]
+    fn history_purge_restores_into_same_file() {
+        let mut c = db();
+        run(&mut c, vec![put("a.md", 0, 1)]);
+        run(&mut c, vec![put("a.md", 1, 2)]);
+        run(&mut c, vec![put("a.md", 2, 3)]);
+        let (n, _) = purge_history(&mut c, &key("a.md"), u64::MAX, Some(&Q)).unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(history(&c, &key("a.md")).unwrap().len(), 1);
+        assert!(blob_referenced(&c, &[1; 32]).unwrap());
+        let id = purges(&c).unwrap()[0].id;
+        let r = restore_purge(&mut c, id, 9000).unwrap().unwrap();
+        assert_eq!((r.files, r.revisions), (0, 2));
+        assert_eq!(history(&c, &key("a.md")).unwrap().len(), 3);
+    }
+
+    /// Смена ключа стирает прежнее поколение сразу (иначе на сервере осталось бы
+    /// то, что открывает прежний ключ), но только после записи ключа нового
+    /// поколения и перезаливки.
+    #[test]
+    fn rekey_purge_needs_reupload() {
+        let mut c = db();
+        assert_eq!(put_vault_key(&mut c, b"rec", 0).unwrap(), Some(1));
+        run(&mut c, vec![enc_put(1, 1), enc_put(2, 2)]);
+        set_migration(
+            &c,
+            &pb::MigrationMarker {
+                to_epoch: 2,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let seq = current_seq(&c).unwrap();
+        assert_eq!(
+            purge_plaintext(&mut c, seq).unwrap(),
+            PurgeOutcome::Incomplete {
+                source: 2,
+                target: 0
+            }
+        );
+        // перезалит один, второй удалён посреди перешифровки — тоже перезалит
+        run(&mut c, vec![enc_put_epoch(3, 3, 2), enc_put_epoch(4, 4, 2)]);
+        let k = canonical_encode(&pb::Path {
+            segments: vec![vec![4; 32]],
+            encrypted: true,
+            key_epoch: 2,
+        });
+        let rev = get_file(&c, &k).unwrap().unwrap().rev;
+        run(
+            &mut c,
+            vec![pb::Op {
+                kind: Some(pb::op::Kind::Delete(pb::Delete {
+                    path: Some(canonical_decode(&k).unwrap()),
+                    base_rev: rev,
+                })),
+            }],
+        );
+        let seq = current_seq(&c).unwrap();
+        match purge_plaintext(&mut c, seq).unwrap() {
+            PurgeOutcome::Done { purged, .. } => assert_eq!(purged, 2),
+            o => panic!("{o:?}"),
+        }
+        assert_eq!(key_epoch(&c).unwrap(), 2);
+        assert!(purges(&c).unwrap().is_empty(), "не в карантин");
+        assert!(!blob_referenced(&c, &[1; 32]).unwrap());
+    }
+
+    /// Включение шифрования стирает открытые сразу (их тайна важнее отката), но
+    /// только после перезаливки.
+    #[test]
+    fn plaintext_purge_is_immediate_after_reupload() {
+        let mut c = db();
+        run(&mut c, vec![put("a.md", 0, 1), put("b.md", 0, 2)]);
+        assert_eq!(put_vault_key(&mut c, b"rec", 0).unwrap(), Some(1));
+        set_migration(&c, &pb::MigrationMarker::default()).unwrap();
+        run(&mut c, vec![enc_put(9, 7)]);
+        let seq = current_seq(&c).unwrap();
+        assert_eq!(
+            purge_plaintext(&mut c, seq).unwrap(),
+            PurgeOutcome::Incomplete {
+                source: 2,
+                target: 1
+            }
+        );
+        run(&mut c, vec![enc_put(8, 6)]);
+        let seq = current_seq(&c).unwrap();
+        assert!(matches!(
+            purge_plaintext(&mut c, seq).unwrap(),
+            PurgeOutcome::Done { .. }
+        ));
+        assert!(purges(&c).unwrap().is_empty(), "открытое — не в карантин");
+        assert!(!blob_referenced(&c, &[1; 32]).unwrap());
+    }
+
+    #[test]
+    fn sweep_quarantines_then_expires() {
+        let mut c = db();
+        run(&mut c, vec![put("a.md", 0, 1)]);
+        run(&mut c, vec![del("a.md", 1)]);
+        let far = 1000 + 31 * DAY_MS;
+        let grace = 7 * DAY_MS;
+        let (n, _) = sweep(&mut c, far, grace).unwrap();
+        assert_eq!(n, 1);
+        assert!(blob_referenced(&c, &[1; 32]).unwrap());
+        assert_eq!(purges(&c).unwrap()[0].device, 0);
+        let (_, hashes) = sweep(&mut c, far + grace - 1, grace).unwrap();
+        assert!(hashes.is_empty());
+        assert_eq!(purges(&c).unwrap().len(), 1);
+        let (_, hashes) = sweep(&mut c, far + grace + 1, grace).unwrap();
+        assert_eq!(hashes, vec![vec![1u8; 32]]);
+        assert!(!blob_referenced(&c, &[1; 32]).unwrap());
+        assert!(purges(&c).unwrap().is_empty());
+    }
+
+    /// Вернувшийся из sweep tombstone получает окно хранения заново: иначе
+    /// следующий sweep стёр бы его снова (например, после окна в 1 день).
+    #[test]
+    fn restored_sweep_gets_fresh_retention() {
+        let mut c = db();
+        run(&mut c, vec![put("a.md", 0, 1)]);
+        run(&mut c, vec![del("a.md", 1)]);
+        let far = 1000 + 31 * DAY_MS;
+        let grace = 7 * DAY_MS;
+        sweep(&mut c, far, grace).unwrap();
+        let id = purges(&c).unwrap()[0].id;
+        restore_purge(&mut c, id, far + 10).unwrap().unwrap();
+        let (n, _) = sweep(&mut c, far + DAY_MS, grace).unwrap();
+        assert_eq!(n, 0, "свежее окно хранения");
+        assert!(get_file(&c, &key("a.md")).unwrap().unwrap().deleted);
     }
 }

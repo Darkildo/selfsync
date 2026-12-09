@@ -104,12 +104,12 @@ fn sweep_keeps_fresh_tombstone_after_restore() {
     let (mut c, _store, now) = setup(dir.path());
     let key = canonical_encode(&p("note.md"));
     restore_and_delete(&mut c, now);
-    let (n, _) = sweep(&mut c, now).unwrap();
+    let (n, _) = sweep(&mut c, now, 0).unwrap();
     assert_eq!(n, 0);
     assert_eq!(history(&c, &key).unwrap().len(), 4);
     assert_eq!(vault_state(&c).unwrap().purged_seq, 0);
     // и стирает его, когда истечёт уже его окно
-    let (n, _) = sweep(&mut c, now + 31 * DAY_MS).unwrap();
+    let (n, _) = sweep(&mut c, now + 31 * DAY_MS, 0).unwrap();
     assert_eq!(n, 1);
     assert_eq!(vault_state(&c).unwrap().purged_seq, 4);
 }

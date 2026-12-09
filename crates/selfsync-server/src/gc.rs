@@ -142,6 +142,8 @@ pub fn plan(
             }
             referenced.insert(r.get(2)?);
         }
+        // Карантин — не мусор: его ещё могут вернуть.
+        referenced.extend(crate::db::vault::purged_hashes(c)?);
     }
     for (h, size, mtime) in store.list()? {
         if !referenced.contains(&h.to_vec()) && now - mtime > BLOB_MIN_AGE_MS {

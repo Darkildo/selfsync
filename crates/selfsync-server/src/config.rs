@@ -31,7 +31,13 @@ pub struct Config {
     pub quota: QuotaConfig,
     /// `PRAGMA synchronous` всех баз (`SELFSYNC_SQLITE_SYNCHRONOUS`).
     pub sqlite_synchronous: Synchronous,
+    /// Сколько дней окончательно удалённое лежит в карантине
+    /// (`SELFSYNC_PURGE_GRACE_DAYS`); `0` — стирать сразу.
+    pub purge_grace_days: u32,
 }
+
+/// Карантин окончательно удалённого по умолчанию, дней.
+pub const DEFAULT_PURGE_GRACE_DAYS: u32 = 7;
 
 /// Лимиты vault'а; `0` — без ограничения.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -106,6 +112,7 @@ struct FileConfig {
     trusted_proxy: Option<bool>,
     metrics_token: Option<String>,
     sqlite_synchronous: Option<String>,
+    purge_grace_days: Option<u32>,
     #[serde(default)]
     rate: FileRate,
     #[serde(default)]
@@ -203,6 +210,15 @@ impl Config {
             })?,
             None => Synchronous::default(),
         };
+        let purge_grace_days = match env("SELFSYNC_PURGE_GRACE_DAYS") {
+            Some(s) => s.trim().parse().with_context(|| {
+                format!("SELFSYNC_PURGE_GRACE_DAYS: нужно целое число дней ≥ 0, получено «{s}»")
+            })?,
+            None => file.purge_grace_days.unwrap_or(DEFAULT_PURGE_GRACE_DAYS),
+        };
+        if purge_grace_days > 3650 {
+            bail!("SELFSYNC_PURGE_GRACE_DAYS: не больше 3650 дней");
+        }
         Ok(Config {
             data_dir,
             public_url,
@@ -215,6 +231,7 @@ impl Config {
             metrics_token,
             quota,
             sqlite_synchronous,
+            purge_grace_days,
         })
     }
 
@@ -232,7 +249,13 @@ impl Config {
             metrics_token: None,
             quota: QuotaConfig::default(),
             sqlite_synchronous: Synchronous::default(),
+            purge_grace_days: DEFAULT_PURGE_GRACE_DAYS,
         }
+    }
+
+    /// Срок карантина, мс.
+    pub fn purge_grace_ms(&self) -> i64 {
+        i64::from(self.purge_grace_days) * crate::db::vault::DAY_MS
     }
 }
 

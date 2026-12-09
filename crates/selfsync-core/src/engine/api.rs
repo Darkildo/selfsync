@@ -292,6 +292,9 @@ pub async fn purge_plaintext(cx: &Ctx, max_seq: u64) -> SyncResult<bool> {
             let e = pb::Error::decode(&body[..]).unwrap_or_default();
             match e.code.as_str() {
                 "plaintext_changed" => Ok(false),
+                // Сервер насчитал мало перезалитых записей: доперезалить (повторный
+                // отказ на том же снимке `migrate` уже не крутит).
+                "migration_incomplete" => Ok(false),
                 // Маркера уже нет: purge прошёл, а ответ потерялся.
                 "no_migration" => Ok(true),
                 _ => Err(error_of(409, &headers, &body)),

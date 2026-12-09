@@ -14,7 +14,7 @@ use selfsync_proto::v1 as pb;
 use crate::blobs::BlobStore;
 use crate::config::Config;
 use crate::db::{self, now_ms, server, vault};
-use crate::gc::{self, GcOptions};
+use crate::gc::{self, GcOptions, remove_unreferenced};
 use crate::state::{list_vault_dirs, open_vault, vault_dir};
 
 pub(crate) fn server_conn(config: &Config) -> anyhow::Result<rusqlite::Connection> {
@@ -142,6 +142,116 @@ pub fn vault_regenerate(config: &Config, vault_name: Option<&str>) -> anyhow::Re
         let g = vault::new_generation(&c)?;
         println!("vault {name}: новое поколение {g:016x}");
     }
+    Ok(())
+}
+
+fn existing_vault(config: &Config, name: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        server::valid_vault_name(name) && vault_dir(config, name).join("meta.db").is_file(),
+        "vault {name} не найден"
+    );
+    Ok(())
+}
+
+/// Имена устройств vault'а по id (для списка карантина).
+fn device_names(config: &Config, vault_name: &str) -> std::collections::HashMap<u32, String> {
+    let mut out = std::collections::HashMap::new();
+    if let Ok(c) = server_conn(config)
+        && let Ok(mut st) = c.prepare("SELECT id, name FROM devices WHERE vault = ?1")
+        && let Ok(rows) = st.query_map([vault_name], |r| {
+            Ok((r.get::<_, u32>(0)?, r.get::<_, String>(1)?))
+        })
+    {
+        out.extend(rows.flatten());
+    }
+    out
+}
+
+/// Карантин окончательно удалённого.
+pub fn vault_purges(config: &Config, vault_name: Option<&str>) -> anyhow::Result<()> {
+    let names = match vault_name {
+        Some(n) => {
+            existing_vault(config, n)?;
+            vec![n.to_owned()]
+        }
+        None => list_vault_dirs(config),
+    };
+    let grace = config.purge_grace_ms();
+    if grace == 0 {
+        println!("карантин выключен (SELFSYNC_PURGE_GRACE_DAYS=0): удалённое стирается сразу");
+    }
+    for name in names {
+        let v = open_vault(config, &name, 1)?;
+        let c = v.pool.get()?;
+        let list = vault::purges(&c)?;
+        if list.is_empty() {
+            continue;
+        }
+        let devices = device_names(config, &name);
+        println!("vault {name}:");
+        for p in list {
+            let who = match p.device {
+                0 => "сервер (sweep)".to_owned(),
+                d => devices
+                    .get(&d)
+                    .map_or_else(|| format!("устройство {d}"), |n| format!("{n} (id {d})")),
+            };
+            println!(
+                "  #{} {} {:<8} файлов {}, ревизий {}, {} — {who}; стирается {}",
+                p.id,
+                fmt_time(p.at),
+                p.kind,
+                p.files,
+                p.revisions,
+                fmt_bytes(p.bytes),
+                fmt_time(p.at + grace),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Вернуть стирание из карантина.
+pub fn vault_restore_purge(config: &Config, vault_name: &str, id: i64) -> anyhow::Result<()> {
+    existing_vault(config, vault_name)?;
+    let v = open_vault(config, vault_name, 1)?;
+    let mut c = v.pool.get()?;
+    let Some(r) = vault::restore_purge(&mut c, id, now_ms())? else {
+        anyhow::bail!("в карантине vault'а {vault_name} нет #{id} (selfsync vault purges)");
+    };
+    remove_unreferenced(&mut c, &v.blobs, &r.hashes, None)?;
+    crate::quota::recount_quarantine(&c, &v.blobs)?;
+    println!(
+        "vault {vault_name}: возвращено файлов {}, ревизий {}; устройства сделают полную сверку",
+        r.files, r.revisions
+    );
+    if r.skipped_files > 0 || r.skipped_revisions > 0 {
+        println!(
+            "  не возвращено (путь занят новым файлом): файлов {}, ревизий {}",
+            r.skipped_files, r.skipped_revisions
+        );
+    }
+    let days = vault::retention_days(&c)?;
+    if days < vault::DEFAULT_RETENTION_DAYS {
+        println!(
+            "  окно хранения корзины — {days} дн. (по умолчанию {}): если его сократил не \
+             владелец, верните его в настройках плагина или `selfsync-cli`",
+            vault::DEFAULT_RETENTION_DAYS
+        );
+    }
+    Ok(())
+}
+
+/// Стереть карантин сразу.
+pub fn vault_drop_purges(config: &Config, vault_name: &str, id: Option<i64>) -> anyhow::Result<()> {
+    existing_vault(config, vault_name)?;
+    let v = open_vault(config, vault_name, 1)?;
+    let mut c = v.pool.get()?;
+    let sel = id.map_or(vault::PurgeSel::All, vault::PurgeSel::One);
+    let (n, hashes) = vault::drop_purges(&mut c, sel)?;
+    let blobs = remove_unreferenced(&mut c, &v.blobs, &hashes, None)?;
+    crate::quota::recount_quarantine(&c, &v.blobs)?;
+    println!("vault {vault_name}: стёрто из карантина {n}, блобов удалено {blobs}");
     Ok(())
 }
 

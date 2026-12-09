@@ -167,6 +167,7 @@ Environment variables (or TOML via `--config`; variables take precedence):
 | `SELFSYNC_TRUSTED_PROXY` | `0` | `1`: take the client address from `X-Forwarded-For` (rightmost entry) |
 | `SELFSYNC_METRICS_TOKEN` | - | enables `GET /metrics` behind this bearer token (16 characters or more) |
 | `SELFSYNC_SQLITE_SYNCHRONOUS` | `full` | `full`: an answer to a sync request means the change is on disk; `normal`: faster on slow disks, but a power loss or OS crash can drop the last acknowledged changes |
+| `SELFSYNC_PURGE_GRACE_DAYS` | `7` | days that files erased for good (emptied trash, erased history, the sweeper) stay restorable by the admin; `0` erases at once (see "Erased files") |
 | `SELFSYNC_RATE_REDEEM_ATTEMPTS` | `10` | wrong connect codes from one address per window |
 | `SELFSYNC_RATE_REDEEM_WINDOW` | `15m` | counting window for connect codes |
 | `SELFSYNC_RATE_REDEEM_BLOCK` | `15m` | how long an address is blocked after the limit |
@@ -223,6 +224,9 @@ selfsync token list | revoke --name phone      # list shows each device's client
 selfsync vault list                               # usage and limits of each vault
 selfsync vault quota --vault notes --hard 5GiB    # see "Quotas"
 selfsync vault regenerate                         # after rolling back a file system snapshot (see below)
+selfsync vault purges                             # what was erased for good, when and by which device
+selfsync vault restore-purge --vault notes --id 3 # bring an erase back (see "Erased files")
+selfsync vault drop-purges --vault notes          # free the disk space now
 selfsync import --vault notes --from ~/Notes     # upload an existing folder
 selfsync backup /backups/selfsync-$(date +%F)    # consistent copy while running
 selfsync gc --vault notes                         # garbage collection plan; --yes to run it
@@ -233,6 +237,8 @@ selfsync healthcheck
 ```
 
 `selfsync doctor` checks the installation and says what to fix: the data directory (writable, closed to other users), free disk space, the databases, `SELFSYNC_PUBLIC_URL` and TLS, `SELFSYNC_TRUSTED_PROXY` behind a reverse proxy, whether the public address answers (with `curl`, if installed), the verify, backup and sweep timers (with systemd), whether backups are fresh and on another disk, the last `verify` of each vault, and quotas. Exit code 1 means something is broken; warnings alone give 0.
+
+**Erased files.** Emptying the trash, erasing a file's history and the sweeper (deleted files older than the retention window) do not erase anything at once. The rows move to a quarantine inside the vault database and the blobs stay on disk for `SELFSYNC_PURGE_GRACE_DAYS` days (7 by default); the next `sweep` after that erases them. Any device token with write access can empty the trash and set the retention window, so without the quarantine a stolen token or a lost phone could wipe a vault for good. Quotas do not count the quarantine: emptying the trash frees space at once. The log has a line for every such erase (`окончательное удаление`, with the device). `selfsync vault purges` lists the quarantine, `selfsync vault restore-purge --vault V --id N` brings an erase back (devices then run a full reconciliation, as after a backup restore; a path taken by a new file since is left alone), and `selfsync vault drop-purges` erases the quarantine now. Turning on encryption and changing the key are not quarantined: their point is that nothing readable or decryptable with the old key stays on the server. The server only accepts them after the vault has been uploaded again in the new form (at least 90% of the entries), so a token cannot fake one to wipe the vault.
 
 Back up with `backup`: the copy is consistent even while the server is running. To restore, put the directory back. Devices notice that the server went back in time and run a full reconciliation without deleting anything: each copy made by `backup` carries its own generation of the database (server 0.10.0+, plugin and CLI 0.10.0+), so devices notice even when other devices have written so much since that the server's change counter is ahead again. A file changed on a device after the backup comes back from that device; if the restored server has a different version, both are kept (a conflict copy next to it). After restoring a file system snapshot (ZFS, LVM, a VM snapshot) or any other copy not made by `backup`, run `selfsync vault regenerate` before starting the server, so that devices know the database went back. What a backup protects against depends on how blobs get into it:
 

@@ -513,9 +513,130 @@ async fn trash_restore_and_purge() {
             &t,
         )
         .await;
-    assert_eq!(blob.status, StatusCode::NOT_FOUND, "блоб освобождён");
+    // Блоб — в карантине (SELFSYNC_PURGE_GRACE_DAYS), стирается позже или по
+    // команде администратора.
+    assert_eq!(blob.status, StatusCode::OK, "блоб в карантине");
     let after = s.changes(&t, 0).await.vault.unwrap();
     assert!(after.purged_seq > 0);
+    selfsync_server::cmd::vault_drop_purges(s.config(), "notes", None).unwrap();
+    let blob = s
+        .get(
+            &format!(
+                "/v1/blobs/{}",
+                Hash::from_slice(&gone_hash).unwrap().to_hex()
+            ),
+            &t,
+        )
+        .await;
+    assert_eq!(blob.status, StatusCode::NOT_FOUND, "блоб освобождён");
+}
+
+/// Окончательное удаление с устройства — в карантин: украденный токен, очистивший
+/// корзину, не стирает vault безвозвратно. Администратор видит стирание и
+/// возвращает его; устройства получают новое поколение и сверяются заново.
+#[tokio::test]
+async fn purged_trash_can_be_restored_by_admin() {
+    let s = TestServer::new();
+    let t = s.token("notes", "thief");
+    s.write_file(&t, "a.md", 0, b"one").await;
+    s.write_file(&t, "b.md", 0, b"two").await;
+    s.ops(&t, vec![del_op("a.md", 1), del_op("b.md", 1)]).await;
+    let r: pb::PurgeResult = s
+        .call(
+            Method::DELETE,
+            "/v1/deleted",
+            Some(&t),
+            pb::PathList {
+                paths: vec![p("a.md"), p("b.md")],
+                ..Default::default()
+            }
+            .encode_to_vec(),
+            &[],
+        )
+        .await
+        .proto();
+    assert_eq!(r.purged, 2);
+    let d: pb::DeletedResponse = s.get("/v1/deleted", &t).await.proto();
+    assert!(d.items.is_empty());
+    let before = s.changes(&t, 0).await.vault.unwrap().generation;
+
+    let v = selfsync_server::state::open_vault(s.config(), "notes", 1).unwrap();
+    let list = {
+        let c = v.pool.get().unwrap();
+        selfsync_server::db::vault::purges(&c).unwrap()
+    };
+    assert_eq!(list.len(), 1);
+    assert_eq!((list[0].kind.as_str(), list[0].files), ("deleted", 2));
+    selfsync_server::cmd::vault_restore_purge(s.config(), "notes", list[0].id).unwrap();
+
+    let d: pb::DeletedResponse = s.get("/v1/deleted", &t).await.proto();
+    assert_eq!(d.items.len(), 2, "оба файла снова в корзине");
+    for item in &d.items {
+        let h = &item.last_live.as_ref().unwrap().hash;
+        let blob = s
+            .get(
+                &format!("/v1/blobs/{}", Hash::from_slice(h).unwrap().to_hex()),
+                &t,
+            )
+            .await;
+        assert_eq!(blob.status, StatusCode::OK);
+    }
+    let after = s.changes(&t, 0).await.vault.unwrap().generation;
+    assert_ne!(before, after, "новое поколение: устройства сверятся заново");
+    let c = v.pool.get().unwrap();
+    assert!(selfsync_server::db::vault::purges(&c).unwrap().is_empty());
+}
+
+/// Включение шифрования: открытые записи стираются сразу, поэтому только после
+/// перезаливки. Иначе любой токен (запись ключа и маркер ставит кто угодно с
+/// правом записи) стёр бы открытый vault безвозвратно.
+#[tokio::test]
+async fn plaintext_purge_needs_reupload() {
+    let s = TestServer::new();
+    let t = s.token("notes", "a");
+    s.write_file(&t, "a.md", 0, b"one").await;
+    s.write_file(&t, "b.md", 0, b"two").await;
+    let r = s
+        .call(
+            Method::PUT,
+            "/v1/vaultkey",
+            Some(&t),
+            pb::VaultKeyPut {
+                record: b"record".to_vec(),
+            }
+            .encode_to_vec(),
+            &[],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let r = s
+        .call(
+            Method::PUT,
+            "/v1/vaultkey/migration",
+            Some(&t),
+            pb::MigrationMarker::default().encode_to_vec(),
+            &[],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let r = s
+        .post(
+            "/v1/vaultkey/migration/purge",
+            &t,
+            &pb::MigrationPurge { max_seq: u64::MAX },
+        )
+        .await;
+    assert_eq!(r.error().code, "bad_seq");
+    let r = s
+        .post(
+            "/v1/vaultkey/migration/purge",
+            &t,
+            &pb::MigrationPurge { max_seq: 2 },
+        )
+        .await;
+    assert_eq!(r.error().code, "migration_incomplete");
+    let ch = s.changes(&t, 0).await;
+    assert_eq!(ch.entries.len(), 2, "открытые записи на месте");
 }
 
 /// `DELETE /v1/deleted` с `seqs` (1.5) стирает только показанный tombstone: путь,
@@ -1579,6 +1700,35 @@ async fn rekey_epochs_and_purge() {
         )
         .await;
     assert_eq!(r.error().code, "bad_epoch");
+    // маркер следующего поколения — только после записи его ключа: иначе любой
+    // токен поставил бы маркер, а purge стёр бы всё прежнее поколение
+    let r = s
+        .call(
+            Method::PUT,
+            "/v1/vaultkey/migration",
+            Some(&t),
+            marker(2).encode_to_vec(),
+            &[],
+        )
+        .await;
+    assert_eq!(r.error().code, "bad_epoch");
+    let r = s
+        .call(
+            Method::PUT,
+            "/v1/vaultkey",
+            Some(&t),
+            pb::VaultKeyPut {
+                record: pb::VaultKeyRecord {
+                    key_epoch: 2,
+                    ..Default::default()
+                }
+                .encode_to_vec(),
+            }
+            .encode_to_vec(),
+            &[("if-match", "\"1\"")],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
     let r = s
         .call(
             Method::PUT,
@@ -1619,6 +1769,17 @@ async fn rekey_epochs_and_purge() {
         )
         .await;
     assert_eq!(r.error().code, "plaintext_changed");
+    // запись, появившаяся посреди смены, ещё не перезалита: стирать рано
+    let r = s
+        .post(
+            "/v1/vaultkey/migration/purge",
+            &t,
+            &pb::MigrationPurge { max_seq: 3 },
+        )
+        .await;
+    assert_eq!(r.error().code, "migration_incomplete");
+    let res = s.ops(&t, vec![put(path(3, 2), &h2, 0)]).await;
+    assert_eq!(code(&res.results[0]), "applied");
     let r: pb::PurgeResult = s
         .post(
             "/v1/vaultkey/migration/purge",
@@ -1631,8 +1792,12 @@ async fn rekey_epochs_and_purge() {
     let ch = s.changes(&t, 0).await;
     let vs = ch.vault.unwrap();
     assert_eq!((vs.key_epoch, vs.migration), (2, false));
-    assert_eq!(ch.entries.len(), 1);
-    assert_eq!(ch.entries[0].path.as_ref().unwrap().key_epoch, 2);
+    assert_eq!(ch.entries.len(), 2);
+    assert!(
+        ch.entries
+            .iter()
+            .all(|e| e.path.as_ref().unwrap().key_epoch == 2)
+    );
     let gone = s.get(&format!("/v1/blobs/{}", h.to_hex()), &t).await;
     assert_eq!(
         gone.status,
