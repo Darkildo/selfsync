@@ -84,6 +84,8 @@ docker compose run --rm selfsync link --vault notes --name phone
 
 Обновление: новая версия в `SELFSYNC_VERSION` в `.env`, затем `docker compose pull && docker compose up -d`. Образ собирает GitHub Actions из бинаря опубликованного релиза (со сверкой по `SHA256SUMS`), у него есть аттестация происхождения: `gh attestation verify oci://ghcr.io/darkildo/selfsync:X.Y.Z --owner Darkildo`. Собрать тот же образ у себя, не скачивая: `docker compose -f docker-compose.yml -f compose.build.yml up -d --build`.
 
+**Без домена и открытых портов:** если устройства уже в Tailscale, [deploy/tailscale](deploy/tailscale/README.ru.md) запускает тот же образ за Tailscale Serve, и сервер доступен только внутри вашей сети.
+
 Ниже - режимы и настройки подробно.
 
 ### Какой режим выбрать
@@ -143,94 +145,6 @@ docker compose run --rm selfsync token add --vault notes --name laptop
 Этот compose собирает образ из исходников (тег `localhost/selfsync:local`) и не скачивает его из реестра. Готовый образ `ghcr.io/darkildo/selfsync` - через [deploy/quickstart](deploy/quickstart/) или строкой `image: ghcr.io/darkildo/selfsync:X.Y.Z` вместо раздела `build:`.
 
 Образ основан на distroless/static: в нём нет оболочки, файловая система только для чтения, процесс работает без привилегий. Данные хранятся в `./data` через bind mount, а не в именованном volume: именованный volume стирается командой `docker compose down -v` вместе со всеми заметками.
-
-# Selfsync через Docker Compose и Tailscale Serve
-
-Если вы уже пользуетесь Tailscale, можно оставить selfsync доступным только
-внутри вашей сети. Это работает и за CGNAT. За HTTPS отвечает
-[Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve).
-Покупать домен и открывать порты в интернет не придётся.
-
-Для синхронизации на каждом устройстве должен работать Tailscale. Редактировать
-заметки можно и без сети. Изменения синхронизируются, когда вы снова подключитесь
-к Tailscale и откроете Obsidian. По умолчанию за координацию устройств отвечает
-сторонний сервис Tailscale. Если на ПК нельзя установить Tailscale
-или на телефоне вы [пользуетесь другим VPN](https://tailscale.com/docs/reference/faq/other-vpns),
-скорее всего проще будет [настроить Caddy](../quickstart/).
-
-## 1. Подключите устройства к одной сети
-
-По [инструкции Tailscale](https://tailscale.com/docs/how-to/quickstart)
-подключите сервер с Linux и все устройства с Obsidian к одной сети (tailnet).
-Установите Tailscale прямо на сервер, вне Docker. На сервере также понадобится
-Docker с плагином Compose.
-
-## 2. Настройте HTTPS
-
-Сначала проверьте, какие порты уже заняты в Serve. В примере порт 443 остаётся
-свободным для других сервисов. Если 8443 занят, замените его во всех примерах
-на свободный порт.
-
-```sh
-sudo tailscale serve status
-sudo tailscale serve --bg --https=8443 http://127.0.0.1:8085
-```
-
-Если Tailscale предложит включить HTTPS-сертификаты, перейдите по ссылке
-и подтвердите выбор. Скопируйте HTTPS-адрес из вывода команды вместе с портом.
-Не включайте Funnel для этого порта, иначе сервер станет доступен из интернета.
-
-## 3. Запустите selfsync
-
-Для новой установки выполните команды из корня репозитория на сервере.
-Если у вас уже работает selfsync, при запуске из нового каталога вы получите
-отдельный пустой экземпляр. Данные со старого сервера сами не перенесутся.
-
-```sh
-cd deploy/tailscale
-cp .env.example .env
-```
-
-Откройте `.env` и вставьте свой адрес после `SELFSYNC_PUBLIC_URL=`.
-Пример строки: `SELFSYNC_PUBLIC_URL=https://my-server.example-tailnet.ts.net:8443`.
-Оставьте `127.0.0.1` в `docker-compose.yml`, чтобы напрямую подключиться
-к порту контейнера можно было только с самого сервера.
-
-```sh
-mkdir -p data backups
-sudo chown 65532:65532 data backups
-docker compose config -q
-docker compose up -d
-docker compose ps
-```
-
-## 4. Подключите Obsidian
-
-Когда статус контейнера сменится на `healthy`, создайте одноразовую ссылку
-для первого устройства.
-
-```sh
-docker compose run --rm selfsync link --vault notes --name laptop
-```
-
-Включите плагин Selfsync в нужном хранилище Obsidian. Откройте ссылку
-на этом устройстве или выберите в настройках плагина **Подключить по коду**
-и введите HTTPS-адрес и одноразовый код. Чтобы подключить телефон, нажмите
-**Подключить новое устройство** на ПК и отсканируйте QR-код камерой телефона.
-
-## Если подключиться не получается
-
-Проверьте, разрешают ли правила доступа вашей сети подключаться с этого
-устройства к выбранному порту сервера. Сравните адрес в `.env` с адресом,
-который показывает Serve.
-
-```sh
-sudo tailscale serve status
-docker compose logs --tail=50 selfsync
-```
-
-Чтобы отключить Serve только на этом порту, выполните
-`sudo tailscale serve --https=8443 off`. Контейнер продолжит работать.
 
 ### Podman Quadlet
 

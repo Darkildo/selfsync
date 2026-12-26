@@ -16,4 +16,7 @@ services:
       - ./backups:/backups
     environment:
       SELFSYNC_PUBLIC_URL: ${SELFSYNC_PUBLIC_URL:?Set SELFSYNC_PUBLIC_URL in .env}
+      # Client address from X-Forwarded-For, which Tailscale Serve overwrites
+      # (failed-attempt limits).
+      SELFSYNC_TRUSTED_PROXY: "1"
       SELFSYNC_LOG: info
