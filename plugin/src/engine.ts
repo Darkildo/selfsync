@@ -39,6 +39,8 @@ export interface EngineLike {
   nextWake(): number | undefined;
   status(): unknown;
   hasPending(): boolean;
+  /** Ничего не выполняется, кроме long-poll. */
+  isIdle?(): boolean;
   free(): void;
 }
 
@@ -67,6 +69,7 @@ export class Runner {
   private nextReq = 1;
   private waiting = new Map<number, (r: UiResult) => void>();
   private idleWaiters: (() => void)[] = [];
+  private settleWaiters: (() => void)[] = [];
 
   constructor(
     config: EngineConfig,
@@ -174,7 +177,25 @@ export class Runner {
     return new Promise((resolve) => this.idleWaiters.push(resolve));
   }
 
+  /**
+   * Как `idle`, но не ждёт long-poll `/v1/wait`: при «Сервер всегда запущен» он
+   * почти всегда в полёте, и `idle` не наступил бы никогда (окна интерфейса).
+   */
+  settled(): Promise<void> {
+    if (this.isSettled()) return Promise.resolve();
+    return new Promise((resolve) => this.settleWaiters.push(resolve));
+  }
+
+  private isSettled(): boolean {
+    return this.inflight === 0 || this.stopped || (this.engine.isIdle?.() ?? false);
+  }
+
   private checkIdle(): void {
+    if (this.settleWaiters.length > 0 && this.isSettled()) {
+      const ss = this.settleWaiters;
+      this.settleWaiters = [];
+      for (const w of ss) w();
+    }
     if (this.inflight !== 0) return;
     const ws = this.idleWaiters;
     this.idleWaiters = [];

@@ -48,7 +48,7 @@ export class ConflictsModal extends Modal {
     s.addExtraButton((b) => b.setIcon("files").setTooltip(t("conflicts.openMine")).onClick(() => open(c.copy)));
     const choose = (choice: ConflictChoice) => async () => {
       this.plugin.runner?.send({ type: "resolve", id: c.id, choice });
-      await this.plugin.runner?.idle();
+      await this.plugin.runner?.settled();
       new Notice(t("conflicts.resolved", { path: c.path }));
       await this.render();
     };
