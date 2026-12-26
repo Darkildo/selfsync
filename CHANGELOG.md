@@ -2,7 +2,7 @@
 
 Release notes for each version; earlier versions are described on the [releases page](https://github.com/Darkildo/selfsync/releases).
 
-## Unreleased
+## 0.12.0
 
 - **Server, fix.** Reading a vault's used space from a database that the server has not opened since the update (no quarantine table yet) failed instead of counting the quarantine as empty. The open-source server always migrates first; tools that read vault databases directly (the hosted admin pages, per-account quotas) hit it.
 - **Plugin, fix.** With "Server is always running" on, choosing a version in the conflicts window left the button spinning forever and the list was not refreshed: the window waited for the long-poll request too, and that one never ends. Found and fixed by [@eancarr](https://github.com/eancarr).
