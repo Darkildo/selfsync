@@ -92,7 +92,12 @@ fn not_found(e: &std::io::Error) -> bool {
 impl Exec {
     pub fn new(root: &Path, server: &str, token: Option<String>) -> anyhow::Result<Exec> {
         // Провайдер криптографии rustls ставится один раз на процесс.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        #[expect(
+            deprecated,
+            reason = "ring без постквантового обмена выбран намеренно: aws-lc-rs требует cmake и C-тулчейна под musl (Cargo.toml)"
+        )]
+        let provider = rustls::crypto::ring::default_provider();
+        let _ = provider.install_default();
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
             .build()?;
