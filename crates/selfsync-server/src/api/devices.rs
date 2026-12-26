@@ -4,6 +4,7 @@ use axum::Extension;
 use axum::extract::{Path, Request, State};
 use http::StatusCode;
 use prost::Message;
+use selfsync_core::{tr, trs};
 use selfsync_proto::v1 as pb;
 
 use super::{AuthCtx, Proto, check_proto, client_outdated_for_read_only, public_base};
@@ -51,7 +52,12 @@ pub async fn revoke(
         .server_db(move |c| Ok(server::revoke_by_id(c, &vault, id)?))
         .await?;
     if ok {
-        tracing::info!(device = id, by = a.device_id, "устройство отозвано");
+        tracing::info!(
+            device = id,
+            by = a.device_id,
+            "{}",
+            tr!("device revoked", "устройство отозвано")
+        );
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(ApiError::not_found("device_not_found"))
@@ -79,7 +85,10 @@ pub async fn join_create(
         _ => {
             return Err(ApiError::bad_request(
                 "bad_commit",
-                "commit — 32 байта sha256",
+                trs!(
+                    "commit must be 32 bytes of sha256",
+                    "commit — 32 байта sha256"
+                ),
             ));
         }
     };
@@ -118,9 +127,18 @@ pub async fn join_redeem(
     let keys = throttle::redeem_keys(&st.config.rate, ip);
     let body = axum::body::to_bytes(req.into_body(), 64 * 1024)
         .await
-        .map_err(|_| ApiError::bad_request("bad_body", "не удалось прочитать тело"))?;
-    let r = pb::JoinRedeem::decode(body)
-        .map_err(|_| ApiError::bad_request("bad_protobuf", "тело не разбирается"))?;
+        .map_err(|_| {
+            ApiError::bad_request(
+                "bad_body",
+                trs!("cannot read the body", "не удалось прочитать тело"),
+            )
+        })?;
+    let r = pb::JoinRedeem::decode(body).map_err(|_| {
+        ApiError::bad_request(
+            "bad_protobuf",
+            trs!("cannot parse the body", "тело не разбирается"),
+        )
+    })?;
     let code = r.code.trim().to_ascii_lowercase();
     let name = r.name.chars().take(128).collect::<String>();
     let st2 = st.clone();
@@ -152,7 +170,14 @@ pub async fn join_redeem(
         // Неизвестный, истёкший и уже использованный код неотличимы.
         return Err(ApiError::not_found("code_invalid"));
     };
-    tracing::info!(device = device_id, "устройство подключено по коду");
+    tracing::info!(
+        device = device_id,
+        "{}",
+        tr!(
+            "device connected with a code",
+            "устройство подключено по коду"
+        )
+    );
     let handoff_commit = st
         .server_db(move |c| Ok(server::joiner_commit(c, device_id)?))
         .await?
@@ -173,7 +198,10 @@ fn handoff_pk(pk: &[u8]) -> ApiResult<()> {
     } else {
         Err(ApiError::bad_request(
             "bad_handoff_key",
-            "ключ обмена — несжатая точка P-256 (65 байт)",
+            trs!(
+                "the exchange key must be an uncompressed P-256 point (65 bytes)",
+                "ключ обмена — несжатая точка P-256 (65 байт)"
+            ),
         ))
     }
 }
@@ -192,7 +220,10 @@ pub async fn handoff_source(
     if !req.wrapped.is_empty() && !(28..=256).contains(&req.wrapped.len()) {
         return Err(ApiError::bad_request(
             "bad_wrapped",
-            "обёртка — от 28 до 256 байт",
+            trs!(
+                "the wrapped key must be 28 to 256 bytes",
+                "обёртка — от 28 до 256 байт"
+            ),
         ));
     }
     let code = req.code.trim().replace('-', "").to_ascii_lowercase();
@@ -203,7 +234,14 @@ pub async fn handoff_source(
             .server_db(move |c| Ok(server::owner_handoff_cancel(c, &vault, device, &code)?))
             .await?;
         return if ok {
-            tracing::info!(device, "обмен ключом по коду отменён источником");
+            tracing::info!(
+                device,
+                "{}",
+                tr!(
+                    "key exchange by code cancelled by the source",
+                    "обмен ключом по коду отменён источником"
+                )
+            );
             Ok(Proto(pb::JoinHandoffSourceState::default()))
         } else {
             Err(ApiError::not_found("code_invalid"))
@@ -229,13 +267,20 @@ pub async fn handoff_source(
         Err(server::HandoffRefusal::BadCommit) => {
             return Err(ApiError::bad_request(
                 "bad_commit",
-                "ключ не совпал с обязательством кода",
+                trs!(
+                    "the key does not match the code's commitment",
+                    "ключ не совпал с обязательством кода"
+                ),
             ));
         }
     };
     let delivered = h.wrapped.is_some();
     if delivered {
-        tracing::info!(device, "ключ vault'а передан по коду");
+        tracing::info!(
+            device,
+            "{}",
+            tr!("vault key sent by code", "ключ vault'а передан по коду")
+        );
     }
     Ok(Proto(pb::JoinHandoffSourceState {
         device_id: h.device.unwrap_or(0),
@@ -255,7 +300,10 @@ pub async fn handoff_joiner_put(
 ) -> ApiResult<StatusCode> {
     handoff_pk(&req.pk)?;
     if !req.mac.is_empty() && req.mac.len() != 32 {
-        return Err(ApiError::bad_request("bad_mac", "MAC — 32 байта"));
+        return Err(ApiError::bad_request(
+            "bad_mac",
+            trs!("the MAC must be 32 bytes", "MAC — 32 байта"),
+        ));
     }
     let device = a.device_id;
     let put = st
@@ -268,7 +316,10 @@ pub async fn handoff_joiner_put(
         server::HandoffPut::Stored => Ok(StatusCode::NO_CONTENT),
         server::HandoffPut::Conflict => Err(ApiError::conflict(
             "handoff_key_set",
-            "ключ обмена уже прислан другой",
+            trs!(
+                "another exchange key has already been sent",
+                "ключ обмена уже прислан другой"
+            ),
         )),
         server::HandoffPut::NotFound => Err(ApiError::not_found("no_handoff")),
     }

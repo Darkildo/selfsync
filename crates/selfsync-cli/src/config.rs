@@ -1,6 +1,7 @@
 //! Настройки клиента: `.selfsync/config.toml` внутри синхронизируемой папки.
 //! Там же индекс, кэш базовых версий, временные файлы и (по желанию) ключ.
 
+use selfsync_core::{tr, trs};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -70,12 +71,14 @@ impl Config {
     pub fn load(dir: &Path) -> anyhow::Result<Config> {
         let p = Self::path(dir);
         let text = std::fs::read_to_string(&p).with_context(|| {
-            format!(
+            tr!(
+                "no settings at {}: run selfsync-cli init or connect first",
                 "нет настроек {}: сначала selfsync-cli init или connect",
                 p.display()
             )
         })?;
-        toml::from_str(&text).with_context(|| format!("{} не разбирается", p.display()))
+        toml::from_str(&text)
+            .with_context(|| tr!("cannot parse {}", "{} не разбирается", p.display()))
     }
 
     /// Сохранить (токен внутри — только владельцу).
@@ -122,7 +125,13 @@ pub fn ensure_state_dir(state: &Path) -> anyhow::Result<()> {
     }
     let ignore = state.join(".gitignore");
     if !ignore.exists() {
-        let _ = std::fs::write(&ignore, "# selfsync: токен и ключ не для git\n*\n");
+        let _ = std::fs::write(
+            &ignore,
+            trs!(
+                "# selfsync: the token and the key are not for git\n*\n",
+                "# selfsync: токен и ключ не для git\n*\n"
+            ),
+        );
     }
     Ok(())
 }
@@ -146,7 +155,7 @@ pub fn write_private(path: &Path, data: &[u8]) -> anyhow::Result<()> {
     }
     let mut f = opts
         .open(&tmp)
-        .with_context(|| format!("запись {}", tmp.display()))?;
+        .with_context(|| tr!("writing {}", "запись {}", tmp.display()))?;
     f.write_all(data)?;
     f.sync_all()?;
     std::fs::rename(&tmp, path)?;

@@ -1,5 +1,6 @@
 //! `selfsync` — сервер синхронизации заметок.
 
+use selfsync_core::{tr, trs};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -15,13 +16,14 @@ use selfsync_server::{AppState, Config, Mode, cmd, init_logging};
 #[command(
     name = "selfsync",
     version,
-    about = "Self-hosted сервер синхронизации заметок"
+    about = trs!("Self-hosted server for syncing notes", "Self-hosted сервер синхронизации заметок")
 )]
 struct Cli {
-    /// Каталог данных (по умолчанию SELFSYNC_DATA_DIR, $STATE_DIRECTORY или /var/lib/selfsync).
+    #[arg(help = trs!("Data directory (default: SELFSYNC_DATA_DIR, $STATE_DIRECTORY or /var/lib/selfsync)", "Каталог данных (по умолчанию SELFSYNC_DATA_DIR, $STATE_DIRECTORY или \
+         /var/lib/selfsync)"))]
     #[arg(long, global = true)]
     data: Option<PathBuf>,
-    /// TOML-конфиг (переменные окружения приоритетнее).
+    #[arg(help = trs!("TOML config (environment variables take precedence)", "TOML-конфиг (переменные окружения приоритетнее)"))]
     #[arg(long, global = true)]
     config: Option<PathBuf>,
     #[command(subcommand)]
@@ -30,112 +32,116 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Обычный процесс (Docker, разработка).
+    #[command(about = trs!("Regular process (Docker, development)", "Обычный процесс (Docker, разработка)"))]
     Serve {
-        /// `127.0.0.1:8085` или `unix:/path/to.sock`.
+        #[arg(help = trs!("`127.0.0.1:8085` or `unix:/path/to.sock`", "`127.0.0.1:8085` или `unix:/path/to.sock`"))]
         #[arg(long, default_value = "127.0.0.1:8085")]
         listen: String,
-        /// Выход после простоя (`0` — выключено), например `10m`.
+        #[arg(help = trs!("Exit after being idle this long (`0`: never), for example `10m`", "Выход после простоя (`0` — выключено), например `10m`"))]
         #[arg(long)]
         idle_timeout: Option<String>,
     },
-    /// systemd socket activation с выходом по простою.
+    #[command(about = trs!("systemd socket activation, exits when idle", "systemd socket activation с выходом по простою"))]
     Socket {
         #[arg(long)]
         idle_timeout: Option<String>,
     },
-    /// Один CGI-запрос (включается и автоматически по GATEWAY_INTERFACE).
+    #[command(about = trs!("A single CGI request (also chosen automatically when GATEWAY_INTERFACE is set)", "Один CGI-запрос (включается и автоматически по GATEWAY_INTERFACE)"))]
     Cgi,
-    /// Привести схемы БД к текущей версии.
+    #[command(about = trs!("Bring database schemas up to the current version", "Привести схемы БД к текущей версии"))]
     Migrate {
         #[arg(long)]
         vault: Option<String>,
     },
-    /// Vault'ы.
+    #[command(about = trs!("Vaults", "Vault'ы"))]
     #[command(subcommand)]
     Vault(VaultCmd),
-    /// Токены устройств.
+    #[command(about = trs!("Device tokens", "Токены устройств"))]
     #[command(subcommand)]
     Token(TokenCmd),
-    /// Одноразовая ссылка подключения первого устройства (и QR в терминале).
+    #[command(about = trs!("One-time link to connect the first device (with a QR code in the terminal)", "Одноразовая ссылка подключения первого устройства (и QR в терминале)"))]
     Link {
         #[arg(long)]
         vault: String,
-        /// Внешний адрес сервера (иначе SELFSYNC_PUBLIC_URL).
+        #[arg(help = trs!("Public address of the server (default: SELFSYNC_PUBLIC_URL)", "Внешний адрес сервера (иначе SELFSYNC_PUBLIC_URL)"))]
         #[arg(long)]
         url: Option<String>,
         #[arg(long)]
         name: String,
-        /// Устройство только для чтения: получает изменения, своих не отправляет.
+        #[arg(help = trs!("Read-only device: receives changes, never sends its own", "Устройство только для чтения: получает изменения, своих не отправляет"))]
         #[arg(long)]
         read_only: bool,
     },
-    /// Загрузить существующую папку (открытым текстом).
+    #[command(about = trs!("Load an existing folder (as plaintext)", "Загрузить существующую папку (открытым текстом)"))]
     Import {
         #[arg(long)]
         vault: String,
         #[arg(long)]
         from: PathBuf,
     },
-    /// Сборка мусора. По умолчанию только показывает план.
+    #[command(about = trs!("Garbage collection. Only shows the plan by default", "Сборка мусора. По умолчанию только показывает план"))]
     Gc {
         #[arg(long)]
         vault: Option<String>,
-        /// Только показать план (поведение по умолчанию).
+        #[arg(help = trs!("Only show the plan (the default)", "Только показать план (поведение по умолчанию)"))]
         #[arg(long)]
         dry_run: bool,
-        /// Выполнить удаление.
+        #[arg(help = trs!("Do the deletion", "Выполнить удаление"))]
         #[arg(long, conflicts_with = "dry_run")]
         yes: bool,
-        /// Сколько последних ревизий файла хранить всегда.
+        #[arg(help = trs!("How many of the latest revisions of a file to always keep", "Сколько последних ревизий файла хранить всегда"))]
         #[arg(long, default_value_t = 20)]
         keep_revisions: u64,
-        /// Ревизии моложе стольких дней не удаляются.
+        #[arg(help = trs!("Revisions younger than this many days are not deleted", "Ревизии моложе стольких дней не удаляются"))]
         #[arg(long, default_value_t = 30)]
         keep_days: u64,
     },
-    /// Стереть удалённые файлы с истёкшим окном хранения (для systemd-таймера).
+    #[command(about = trs!("Erase deleted files whose retention window has ended (for the systemd timer)", "Стереть удалённые файлы с истёкшим окном хранения (для systemd-таймера)"))]
     Sweep,
-    /// Консистентная копия данных в каталог.
-    ///
-    /// Без `--copy` блобы — жёсткие ссылки на хранилище (быстро, без места, но порча
-    /// байта на диске затронет и копию). `--rotate ROOT --keep N` — копия в
-    /// `ROOT/<время>`, лишние старые удаляются.
+    #[command(about = trs!("Consistent copy of the data in a directory", "Консистентная копия данных в каталог"), long_about = trs!("Consistent copy of the data in a directory\n\nWithout `--copy`, blobs are hard links \
+         to the store (fast, takes no space, but a byte corrupted on disk affects the copy \
+         too). `--rotate ROOT --keep N` makes the copy in `ROOT/<time>` and deletes the \
+         oldest extra ones.", "Консистентная копия данных в каталог\n\nБез `--copy` блобы — жёсткие ссылки на \
+         хранилище (быстро, без места, но порча байта на диске затронет и копию). `--rotate \
+         ROOT --keep N` — копия в `ROOT/<время>`, лишние старые удаляются"))]
     Backup {
-        /// Пустой каталог для копии (или `--rotate`).
+        #[arg(help = trs!("Empty directory for the copy (or use `--rotate`)", "Пустой каталог для копии (или `--rotate`)"))]
         #[arg(required_unless_present = "rotate", conflicts_with = "rotate")]
         dir: Option<PathBuf>,
-        /// Копировать блобы, не делить inode с хранилищем.
+        #[arg(help = trs!("Copy blobs instead of sharing inodes with the store", "Копировать блобы, не делить inode с хранилищем"))]
         #[arg(long)]
         copy: bool,
-        /// Каталог с копиями по времени (ротация).
+        #[arg(help = trs!("Directory with copies named by time (rotation)", "Каталог с копиями по времени (ротация)"))]
         #[arg(long, value_name = "ROOT")]
         rotate: Option<PathBuf>,
-        /// Сколько последних копий оставить при ротации.
+        #[arg(help = trs!("How many of the latest copies to keep when rotating", "Сколько последних копий оставить при ротации"))]
         #[arg(long, requires = "rotate", default_value_t = 7)]
         keep: usize,
     },
-    /// Проверка целостности: базы, хэши блобов, отсутствующие блобы.
-    /// Код выхода: 0 — чисто, 1 — найдены проблемы, 2 — ошибка запуска.
+    #[command(about = trs!("Integrity check: databases, blob hashes, missing blobs. Exit code: 0 clean, 1 \
+         problems found, 2 could not run", "Проверка целостности: базы, хэши блобов, отсутствующие блобы. Код выхода: 0 — чисто, \
+         1 — найдены проблемы, 2 — ошибка запуска"))]
     Verify {
         #[arg(long)]
         vault: Option<String>,
-        /// Восстановить битые и отсутствующие блобы из бэкапа (`selfsync backup`).
+        #[arg(help = trs!("Restore corrupt and missing blobs from a backup (`selfsync backup`)", "Восстановить битые и отсутствующие блобы из бэкапа (`selfsync backup`)"))]
         #[arg(long)]
         repair_from: Option<PathBuf>,
-        /// Печатать только проблемы (для таймера).
+        #[arg(help = trs!("Print only problems (for the timer)", "Печатать только проблемы (для таймера)"))]
         #[arg(long)]
         quiet: bool,
     },
-    /// Проверка установки: каталог данных и место, базы, внешний адрес и прокси,
-    /// таймеры, бэкапы на другом диске, итог verify, квоты. Код выхода: 0 — без
-    /// отказов (предупреждения допустимы), 1 — есть отказы.
+    #[command(about = trs!("Check the installation: data directory and disk space, databases, public address and \
+         proxy, timers, backups on another disk, the last verify, quotas. Exit code: 0 no \
+         failures (warnings are allowed), 1 failures", "Проверка установки: каталог данных и место, базы, внешний адрес и прокси, таймеры, \
+         бэкапы на другом диске, итог verify, квоты. Код выхода: 0 — без отказов \
+         (предупреждения допустимы), 1 — есть отказы"))]
     Doctor {
-        /// Каталог бэкапов `selfsync backup --rotate`.
+        #[arg(help = trs!("Directory of `selfsync backup --rotate` backups", "Каталог бэкапов `selfsync backup --rotate`"))]
         #[arg(long, default_value = "/var/lib/selfsync-backups")]
         backup_dir: PathBuf,
     },
-    /// Проверка живости (код 0/1), для HEALTHCHECK.
+    #[command(about = trs!("Liveness check (exit code 0/1), for HEALTHCHECK", "Проверка живости (код 0/1), для HEALTHCHECK"))]
     Healthcheck {
         #[arg(
             long,
@@ -148,51 +154,55 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum VaultCmd {
-    /// Список vault'ов.
+    #[command(about = trs!("List vaults", "Список vault'ов"))]
     List,
-    /// Квота vault'а: без флагов — показать. Значение `0` — без ограничения,
-    /// `default` — как в конфигурации сервера.
+    #[command(about = trs!("Vault quota: shows it when no flags are given. `0` means no limit, `default` means \
+         as in the server's configuration", "Квота vault'а: без флагов — показать. Значение `0` — без ограничения, `default` — \
+         как в конфигурации сервера"))]
     Quota {
         #[arg(long)]
         vault: String,
-        /// Предупреждение о месте (`5GiB`).
+        #[arg(help = trs!("Warn when this much space is used (`5GiB`)", "Предупреждение о месте (`5GiB`)"))]
         #[arg(long)]
         soft: Option<String>,
-        /// Больше новых файлов не принимается.
+        #[arg(help = trs!("Accept no new files above this", "Больше новых файлов не принимается"))]
         #[arg(long)]
         hard: Option<String>,
-        /// Активных устройств.
+        #[arg(help = trs!("Active devices", "Активных устройств"))]
         #[arg(long)]
         devices: Option<String>,
-        /// Наибольший файл (не больше SELFSYNC_MAX_BLOB_SIZE).
+        #[arg(help = trs!("Largest file (at most SELFSYNC_MAX_BLOB_SIZE)", "Наибольший файл (не больше SELFSYNC_MAX_BLOB_SIZE)"))]
         #[arg(long)]
         max_file: Option<String>,
     },
-    /// Новое поколение базы: после отката снимка ФС (или другой копии, сделанной не
-    /// `selfsync backup`) устройства сделают полную сверку. Без --vault — все vault'ы.
+    #[command(about = trs!("New database generation: after rolling back a file system snapshot (or another copy \
+         not made by `selfsync backup`), devices will run a full reconciliation. Without \
+         --vault: all vaults", "Новое поколение базы: после отката снимка ФС (или другой копии, сделанной не \
+         `selfsync backup`) устройства сделают полную сверку. Без --vault — все vault'ы"))]
     Regenerate {
         #[arg(long)]
         vault: Option<String>,
     },
-    /// Карантин окончательно удалённого (корзина, история, sweep):
-    /// что, когда и каким устройством стёрто. Без --vault — все vault'ы.
+    #[command(about = trs!("Quarantine of data erased for good (trash, history, sweep): what was erased, when \
+         and by which device. Without --vault: all vaults", "Карантин окончательно удалённого (корзина, история, sweep): что, когда и каким \
+         устройством стёрто. Без --vault — все vault'ы"))]
     Purges {
         #[arg(long)]
         vault: Option<String>,
     },
-    /// Вернуть стирание из карантина. Устройства сделают полную сверку.
+    #[command(about = trs!("Bring an erase back from the quarantine. Devices will run a full reconciliation", "Вернуть стирание из карантина. Устройства сделают полную сверку"))]
     RestorePurge {
         #[arg(long)]
         vault: String,
-        /// Номер из `selfsync vault purges`.
+        #[arg(help = trs!("Number from `selfsync vault purges`", "Номер из `selfsync vault purges`"))]
         #[arg(long)]
         id: i64,
     },
-    /// Стереть карантин сразу, не дожидаясь срока (освободить место).
+    #[command(about = trs!("Erase the quarantine now instead of waiting for its term (to free space)", "Стереть карантин сразу, не дожидаясь срока (освободить место)"))]
     DropPurges {
         #[arg(long)]
         vault: String,
-        /// Номер из `selfsync vault purges`; без него — весь карантин vault'а.
+        #[arg(help = trs!("Number from `selfsync vault purges`; without it, the vault's whole quarantine", "Номер из `selfsync vault purges`; без него — весь карантин vault'а"))]
         #[arg(long)]
         id: Option<i64>,
     },
@@ -200,22 +210,22 @@ enum VaultCmd {
 
 #[derive(Subcommand)]
 enum TokenCmd {
-    /// Выдать токен новому устройству (vault создаётся при первом использовании).
+    #[command(about = trs!("Issue a token for a new device (the vault is created on first use)", "Выдать токен новому устройству (vault создаётся при первом использовании)"))]
     Add {
         #[arg(long)]
         vault: String,
         #[arg(long)]
         name: String,
-        /// Устройство только для чтения: получает изменения, своих не отправляет.
+        #[arg(help = trs!("Read-only device: receives changes, never sends its own", "Устройство только для чтения: получает изменения, своих не отправляет"))]
         #[arg(long)]
         read_only: bool,
     },
-    /// Список устройств.
+    #[command(about = trs!("List devices", "Список устройств"))]
     List {
         #[arg(long)]
         vault: Option<String>,
     },
-    /// Отозвать устройство (без --vault — во всех vault'ах).
+    #[command(about = trs!("Revoke a device (without --vault: in all vaults)", "Отозвать устройство (без --vault — во всех vault'ах)"))]
     Revoke {
         #[arg(long)]
         name: String,
@@ -245,7 +255,7 @@ fn run() -> anyhow::Result<ExitCode> {
         Ok(c) => c,
         // У verify код 1 занят под «найдены проблемы»: ошибка запуска — 2.
         Err(e) if matches!(cli.cmd, Some(Cmd::Verify { .. })) => {
-            eprintln!("ошибка: {e:#}");
+            eprintln!("{}", tr!("error: {e:#}", "ошибка: {e:#}"));
             return Ok(ExitCode::from(2));
         }
         Err(e) => return Err(e),
@@ -322,13 +332,19 @@ fn run() -> anyhow::Result<ExitCode> {
         } => cmd::link(&config, &vault, url.as_deref(), &name, read_only)?,
         Cmd::Import { vault, from } => {
             let r = cmd::import(&config, &vault, &from, config.max_blob_size)
-                .with_context(|| format!("импорт из {}", from.display()))?;
+                .with_context(|| tr!("import from {}", "импорт из {}", from.display()))?;
             println!(
-                "импортировано файлов: {}, без изменений: {}, папок: {}",
-                r.files, r.unchanged, r.folders
+                "{}",
+                tr!(
+                    "files imported: {}, unchanged: {}, folders: {}",
+                    "импортировано файлов: {}, без изменений: {}, папок: {}",
+                    r.files,
+                    r.unchanged,
+                    r.folders
+                )
             );
             for (p, why) in &r.skipped {
-                println!("пропущено: {p} — {why}");
+                println!("{}", tr!("skipped: {p}: {why}", "пропущено: {p} — {why}"));
             }
         }
         Cmd::Gc {
@@ -362,7 +378,7 @@ fn run() -> anyhow::Result<ExitCode> {
                     previous: None,
                 },
             )?,
-            (None, None) => unreachable!("clap требует DIR или --rotate"),
+            (None, None) => unreachable!("clap requires DIR or --rotate"),
         },
         Cmd::Verify {
             vault,
@@ -374,7 +390,7 @@ fn run() -> anyhow::Result<ExitCode> {
                     Ok(true) => ExitCode::SUCCESS,
                     Ok(false) => ExitCode::from(1),
                     Err(e) => {
-                        eprintln!("ошибка: {e:#}");
+                        eprintln!("{}", tr!("error: {e:#}", "ошибка: {e:#}"));
                         ExitCode::from(2)
                     }
                 },
@@ -420,10 +436,12 @@ fn run() -> anyhow::Result<ExitCode> {
 }
 
 fn main() -> ExitCode {
+    // До разбора аргументов: справка тоже на языке процесса.
+    selfsync_core::lang::init();
     match run() {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("ошибка: {e:#}");
+            eprintln!("{}", tr!("error: {e:#}", "ошибка: {e:#}"));
             ExitCode::FAILURE
         }
     }

@@ -2,6 +2,7 @@
 //! `join` — устройство с ключом (источник), `connect` — новое. Шаги и криптография —
 //! в ядре; здесь опрос, вывод и вопрос «передать ключ?».
 
+use selfsync_core::{tr, trs};
 use std::time::Duration;
 
 use selfsync_core::engine::{HandoffStep, UiCommand, UiResult};
@@ -239,7 +240,10 @@ fn next_pause(cur: Duration, base: Duration, offline: bool, ui: &mut impl Prompt
         return base;
     }
     if cur == base {
-        ui.say("нет связи с сервером — повторяем…");
+        ui.say(trs!(
+            "no connection to the server, retrying…",
+            "нет связи с сервером — повторяем…"
+        ));
     }
     (cur * 2).min(BACKOFF_MAX.max(base))
 }
@@ -270,7 +274,10 @@ pub async fn give_key(
                 name,
                 ..
             } => {
-                ui.say(&format!("ключ шифрования передан «{name}»"));
+                ui.say(&tr!(
+                    "encryption key sent to “{name}”",
+                    "ключ шифрования передан «{name}»"
+                ));
                 return Ok(Exchange::Done);
             }
             UiResult::Handoff {
@@ -278,8 +285,9 @@ pub async fn give_key(
                 name,
                 ..
             } => {
-                ui.say(&format!(
-                    "ключ шифрования мог быть отправлен «{name}» — проверьте на новом \
+                ui.say(&tr!(
+                    "the encryption key may have been sent to “{name}”: check on the new device that it \
+                     was accepted", "ключ шифрования мог быть отправлен «{name}» — проверьте на новом \
                      устройстве, что он принят"
                 ));
                 return Ok(Exchange::Done);
@@ -290,8 +298,9 @@ pub async fn give_key(
                 device,
                 ..
             } => {
-                ui.say(&format!(
-                    "ключ «{name}» не совпал с QR-кодом — возможна подмена, ключ не передан"
+                ui.say(&tr!(
+                    "the key of “{name}” does not match the QR code: possible tampering, the encryption \
+                     key was not sent", "ключ «{name}» не совпал с QR-кодом — возможна подмена, ключ не передан"
                 ));
                 return offer_revoke(sess, &name, device, ui).await;
             }
@@ -304,21 +313,28 @@ pub async fn give_key(
                 device,
             } if confirm.as_deref() != Some(sas.as_str()) => {
                 let question = if qr {
-                    format!(
+                    tr!(
+                        "“{name}” connected with the QR code. Send it the encryption key? (if the new device \
+                         shows the digits {}, compare them: if they differ, answer “no”)",
                         "«{name}» подключилось по QR-коду. Передать ему ключ шифрования? \
                          (если новое устройство показывает цифры {}, сверьте: не совпадают — \
                          отвечайте «нет»)",
                         format_sas(&sas)
                     )
                 } else {
-                    format!(
+                    tr!(
+                        "“{name}” connected with the code. It should show the digits {}. Send the encryption \
+                         key? Only if they match",
                         "«{name}» подключилось по коду. На нём должны быть цифры {}. \
                          Передать ключ шифрования, только если совпадают?",
                         format_sas(&sas)
                     )
                 };
                 if offline {
-                    ui.say("нет связи с сервером — ответ отправится, когда она вернётся");
+                    ui.say(trs!(
+                        "no connection to the server; the answer will be sent when it is back",
+                        "нет связи с сервером — ответ отправится, когда она вернётся"
+                    ));
                 }
                 match ui.ask(&question).await {
                     Answer::Yes => {}
@@ -327,7 +343,10 @@ pub async fn give_key(
                         if a == Answer::Interrupted {
                             return Ok(Exchange::Interrupted);
                         }
-                        ui.say("ключ не передан: на новом устройстве понадобится пароль");
+                        ui.say(trs!(
+                            "the key was not sent: the new device will need the password",
+                            "ключ не передан: на новом устройстве понадобится пароль"
+                        ));
                         return offer_revoke(sess, &name, device, ui).await;
                     }
                 }
@@ -337,18 +356,28 @@ pub async fn give_key(
             }
             UiResult::Handoff { step, offline, .. } => {
                 if step == HandoffStep::Waiting && !waiting_said {
-                    ui.say("ждём новое устройство (Ctrl-C — выйти)…");
+                    ui.say(trs!(
+                        "waiting for the new device (Ctrl-C to quit)…",
+                        "ждём новое устройство (Ctrl-C — выйти)…"
+                    ));
                     waiting_said = true;
                 }
                 wait = next_pause(wait, interval, offline, ui);
             }
             UiResult::Error { message, .. } => {
-                ui.say(&format!(
+                ui.say(&tr!(
+                    "the key was not sent: {message}. You can enter the password on the new device",
                     "ключ не передан: {message}. На новом устройстве можно ввести пароль"
                 ));
                 return Ok(Exchange::Refused);
             }
-            other => anyhow::bail!("неожиданный ответ: {other:?}"),
+            other => anyhow::bail!(
+                "{}",
+                tr!(
+                    "unexpected response: {other:?}",
+                    "неожиданный ответ: {other:?}"
+                )
+            ),
         }
         if !pause(wait).await {
             cancel(sess, code).await;
@@ -356,7 +385,10 @@ pub async fn give_key(
         }
     }
     cancel(sess, code).await;
-    ui.say("новое устройство не пришло за отведённое время");
+    ui.say(trs!(
+        "the new device did not connect in time",
+        "новое устройство не пришло за отведённое время"
+    ));
     Ok(Exchange::Refused)
 }
 
@@ -372,13 +404,27 @@ async fn offer_revoke(
         return Ok(Exchange::Refused);
     }
     match ui
-        .ask(&format!("Отозвать подключившееся устройство «{name}»?"))
+        .ask(&tr!(
+            "Revoke the device that connected, “{name}”?",
+            "Отозвать подключившееся устройство «{name}»?"
+        ))
         .await
     {
         Answer::Yes => match sess.command(UiCommand::RevokeDevice { id: device }).await? {
-            UiResult::Ok => ui.say(&format!("устройство «{name}» отозвано")),
-            UiResult::Error { message, .. } => ui.say(&format!("не отозвано: {message}")),
-            other => anyhow::bail!("неожиданный ответ: {other:?}"),
+            UiResult::Ok => ui.say(&tr!(
+                "device “{name}” revoked",
+                "устройство «{name}» отозвано"
+            )),
+            UiResult::Error { message, .. } => {
+                ui.say(&tr!("not revoked: {message}", "не отозвано: {message}"))
+            }
+            other => anyhow::bail!(
+                "{}",
+                tr!(
+                    "unexpected response: {other:?}",
+                    "неожиданный ответ: {other:?}"
+                )
+            ),
         },
         Answer::No => {}
         Answer::Interrupted => return Ok(Exchange::Interrupted),
@@ -424,7 +470,7 @@ pub async fn receive_key(
                 step: HandoffStep::Done,
                 ..
             } => {
-                ui.say("ключ шифрования получен");
+                ui.say(trs!("encryption key received", "ключ шифрования получен"));
                 return Ok(Exchange::Done);
             }
             UiResult::Handoff {
@@ -436,22 +482,28 @@ pub async fn receive_key(
             } => {
                 if qr {
                     if said != Some(HandoffStep::Confirm) {
-                        ui.say(&format!(
-                            "цифры обмена: {}. При входе по QR на устройстве с кодом их сверять \
+                        ui.say(&tr!(
+                            "exchange digits: {}. When connecting with a QR code there is no need to compare them \
+                             on the device showing the code; if it shows digits anyway and they differ, press \
+                             “no” there (do not send)", "цифры обмена: {}. При входе по QR на устройстве с кодом их сверять \
                              не нужно; если оно всё же показывает цифры и они не совпадают — \
                              нажмите там «нет» (не передавать)",
                             format_sas(&sas)
                         ));
                     }
                 } else if confirmed.as_deref() != Some(sas.as_str()) {
-                    let q = format!(
+                    let q = tr!(
+                        "digits on this device: {}. Do they match the screen of the device showing the code?",
                         "цифры на этом устройстве: {}. Совпадают с экраном устройства, где открыт код?",
                         format_sas(&sas)
                     );
                     match ui.ask(&q).await {
                         Answer::Yes => {
                             confirmed = Some(sas);
-                            ui.say("подтвердите передачу ключа на устройстве, где открыт код");
+                            ui.say(trs!(
+                                "confirm sending the key on the device showing the code",
+                                "подтвердите передачу ключа на устройстве, где открыт код"
+                            ));
                             said = Some(HandoffStep::Confirm);
                             r = sess
                                 .command(UiCommand::ReceivePoll {
@@ -466,7 +518,7 @@ pub async fn receive_key(
                             if a == Answer::Interrupted {
                                 return Ok(Exchange::Interrupted);
                             }
-                            ui.say("цифры не совпали — возможна подмена, ключ не принят");
+                            ui.say(trs!("the digits do not match: possible tampering, the key was not accepted", "цифры не совпали — возможна подмена, ключ не принят"));
                             return Ok(Exchange::Refused);
                         }
                     }
@@ -478,17 +530,27 @@ pub async fn receive_key(
                 if said.is_none() {
                     said = Some(HandoffStep::Waiting);
                     ui.say(
-                        "ждём ключ шифрования с устройства, где открыт код \
-                         (Ctrl-C — ввести пароль позже)…",
+                        trs!("waiting for the encryption key from the device showing the code (Ctrl-C to enter the \
+                         password later)…", "ждём ключ шифрования с устройства, где открыт код \
+                         (Ctrl-C — ввести пароль позже)…"),
                     );
                 }
                 wait = next_pause(wait, interval, offline, ui);
             }
             UiResult::Error { message, .. } => {
-                ui.say(&format!("ключ не пришёл: {message}"));
+                ui.say(&tr!(
+                    "the key did not arrive: {message}",
+                    "ключ не пришёл: {message}"
+                ));
                 return Ok(Exchange::Refused);
             }
-            other => anyhow::bail!("неожиданный ответ: {other:?}"),
+            other => anyhow::bail!(
+                "{}",
+                tr!(
+                    "unexpected response: {other:?}",
+                    "неожиданный ответ: {other:?}"
+                )
+            ),
         }
         if now_ms() >= deadline_ms {
             let _ = sess.command(UiCommand::CancelReceive).await;

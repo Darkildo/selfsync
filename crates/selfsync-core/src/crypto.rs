@@ -5,6 +5,7 @@
 //! это перевыпуск записи без перешифровки данных. Из мастер-ключа через HKDF выводятся
 //! раздельные ключи: содержимого, nonce и имён.
 
+use crate::{tr, trs};
 use aes_gcm_siv::Aes256GcmSiv;
 use aes_gcm_siv::aead::{Aead, KeyInit, Payload};
 use aes_siv::siv::Aes256Siv;
@@ -50,23 +51,23 @@ const INFO_PREV: &[u8] = b"selfsync/v1/prev-kek";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CryptoError {
-    #[error("неверный пароль")]
+    #[error("{}", trs!("wrong password", "неверный пароль"))]
     WrongPassword,
-    #[error("повреждённая запись ключа")]
+    #[error("{}", trs!("damaged key record", "повреждённая запись ключа"))]
     BadRecord,
-    #[error("неподдерживаемый формат записи ключа: {0}")]
+    #[error("{}", tr!("unsupported key record format: {}", "неподдерживаемый формат записи ключа: {}", .0))]
     UnsupportedFormat(u32),
-    #[error("слишком слабые или слишком тяжёлые параметры KDF")]
+    #[error("{}", trs!("KDF parameters are too weak or too heavy", "слишком слабые или слишком тяжёлые параметры KDF"))]
     BadKdfParams,
-    #[error("ошибка расшифровки: данные повреждены или подменены")]
+    #[error("{}", trs!("decryption failed: the data is damaged or was tampered with", "ошибка расшифровки: данные повреждены или подменены"))]
     Decrypt,
-    #[error("нет источника случайности")]
+    #[error("{}", trs!("no source of randomness", "нет источника случайности"))]
     Random,
-    #[error("неверная фраза восстановления")]
+    #[error("{}", trs!("wrong recovery phrase", "неверная фраза восстановления"))]
     WrongPhrase,
-    #[error("у записи ключа нет фразы восстановления")]
+    #[error("{}", trs!("the key record has no recovery phrase", "у записи ключа нет фразы восстановления"))]
     NoRecovery,
-    #[error("предыдущая смена ключа ещё не завершена")]
+    #[error("{}", trs!("the previous key change is not finished yet", "предыдущая смена ключа ещё не завершена"))]
     RekeyUnfinished,
 }
 
@@ -244,7 +245,7 @@ impl VaultKeys {
         let mut siv = Aes256Siv::new_from_slice(&self.names).unwrap_or_else(|_| unreachable!());
         let out = siv
             .encrypt::<[&[u8]; 0], &[u8]>([], &padded)
-            .unwrap_or_else(|_| unreachable!("AES-SIV не отказывает на ограниченном входе"));
+            .unwrap_or_else(|_| unreachable!("AES-SIV does not fail on bounded input"));
         padded.zeroize();
         out
     }

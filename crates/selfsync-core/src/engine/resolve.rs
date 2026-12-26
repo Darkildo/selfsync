@@ -6,6 +6,7 @@
 //!   один путь» — обе версии целиком: серверная на месте, локальная рядом копией;
 //! - правка всегда побеждает удаление.
 
+use crate::{tr, trs};
 use selfsync_proto::v1 as pb;
 
 use super::ctx::{Ctx, SMALL_BLOB, SyncError, SyncResult};
@@ -93,7 +94,13 @@ pub(crate) async fn unique_copy(cx: &Ctx, key: &str, label: &str) -> SyncResult<
             return Ok(cand);
         }
     }
-    Err(SyncError::Io("не найдено свободное имя для копии".into()))
+    Err(SyncError::Io(
+        trs!(
+            "no free name for a copy",
+            "не найдено свободное имя для копии"
+        )
+        .into(),
+    ))
 }
 
 pub(crate) fn conflict_label(cx: &Ctx, initial: bool) -> String {
@@ -151,7 +158,10 @@ pub(crate) fn add_conflict(cx: &Ctx, path: &str, copy: &str, initial: bool) {
     });
     cx.log(
         LogLevel::Warn,
-        format!("конфликт: {path} — локальная версия сохранена как {copy}"),
+        tr!(
+            "conflict: {path}: the local version was saved as {copy}",
+            "конфликт: {path} — локальная версия сохранена как {copy}"
+        ),
     );
     if initial {
         cx.notify(Notice::LocalCopySaved {
@@ -227,7 +237,10 @@ pub(crate) async fn resolve_content(cx: &Ctx, key: &str, r: Remote) -> SyncResul
                 });
                 cx.log(
                     LogLevel::Info,
-                    format!("{key} переименован на другом устройстве в {to}; правки перенесены"),
+                    tr!(
+                        "{key} was renamed to {to} on another device; the edits were carried over",
+                        "{key} переименован на другом устройстве в {to}; правки перенесены"
+                    ),
                 );
                 cx.notify(Notice::FollowedRename {
                     from: key.to_owned(),
@@ -247,7 +260,10 @@ pub(crate) async fn resolve_content(cx: &Ctx, key: &str, r: Remote) -> SyncResul
         });
         cx.log(
             LogLevel::Info,
-            format!("{key} удалён на другом устройстве, но изменён здесь — возвращается"),
+            tr!(
+                "{key} was deleted on another device but edited here: bringing it back",
+                "{key} удалён на другом устройстве, но изменён здесь — возвращается"
+            ),
         );
         cx.notify(Notice::RestoredEdited {
             path: key.to_owned(),
@@ -273,7 +289,9 @@ pub(crate) async fn resolve_content(cx: &Ctx, key: &str, r: Remote) -> SyncResul
     }
 
     let Some(remote_hash) = r.hash else {
-        return Err(SyncError::Protocol("живая запись без хэша".into()));
+        return Err(SyncError::Protocol(
+            trs!("live entry without a hash", "живая запись без хэша").into(),
+        ));
     };
     let small_local = meta.size <= SMALL_BLOB;
     let small_remote = r.size <= SMALL_BLOB;
@@ -397,7 +415,10 @@ async fn last_write_wins(
         });
         cx.log(
             LogLevel::Info,
-            format!("{key}: своя версия новее серверной — уходит поверх"),
+            tr!(
+                "{key}: this device's version is newer than the server's, sending it over",
+                "{key}: своя версия новее серверной — уходит поверх"
+            ),
         );
         return Ok(());
     }
@@ -452,7 +473,10 @@ async fn last_write_wins(
     }
     cx.log(
         LogLevel::Info,
-        format!("{key}: серверная версия новее — своя в корзине"),
+        tr!(
+            "{key}: the server's version is newer, this device's one is in the trash",
+            "{key}: серверная версия новее — своя в корзине"
+        ),
     );
     cx.save().await
 }
@@ -526,7 +550,13 @@ async fn write_merged(
         }
     });
     cx.cache_put(sp, sb).await;
-    cx.log(LogLevel::Info, format!("слито без конфликтов: {key}"));
+    cx.log(
+        LogLevel::Info,
+        tr!(
+            "merged without conflicts: {key}",
+            "слито без конфликтов: {key}"
+        ),
+    );
     Ok(())
 }
 
@@ -671,7 +701,9 @@ pub(crate) async fn resolve_delete(cx: &Ctx, key: &str, r: Remote) -> SyncResult
         return Ok(());
     }
     let Some(h) = r.hash else {
-        return Err(SyncError::Protocol("живая запись без хэша".into()));
+        return Err(SyncError::Protocol(
+            trs!("live entry without a hash", "живая запись без хэша").into(),
+        ));
     };
     // На сервере та же версия, что мы удалили (сменилась только ревизия, например
     // после сброса баз): повторить удаление с актуальной ревизией.
@@ -712,7 +744,10 @@ pub(crate) async fn resolve_delete(cx: &Ctx, key: &str, r: Remote) -> SyncResult
             }
             cx.log(
                 LogLevel::Info,
-                format!("{key}: удаление отменено — файл изменён на другом устройстве"),
+                tr!(
+                    "{key}: deletion cancelled, the file was edited on another device",
+                    "{key}: удаление отменено — файл изменён на другом устройстве"
+                ),
             );
             cx.notify(Notice::RestoredRemote {
                 path: key.to_owned(),
@@ -876,7 +911,10 @@ pub(crate) async fn split_case(
     if applied {
         cx.log(
             LogLevel::Warn,
-            format!("{key} совпадает с {existing} без учёта регистра: переименован в {copy}"),
+            tr!(
+                "{key} matches {existing} except for letter case: renamed to {copy}",
+                "{key} совпадает с {existing} без учёта регистра: переименован в {copy}"
+            ),
         );
         cx.with_mut(|s| s.sync_due = Some(s.now));
     }

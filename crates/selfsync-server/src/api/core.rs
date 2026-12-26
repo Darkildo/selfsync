@@ -1,5 +1,6 @@
 //! health, stats, changes, wait, ops.
 
+use selfsync_core::tr;
 use std::time::Duration;
 
 use axum::Extension;
@@ -145,7 +146,8 @@ pub async fn ops(
     Proto(req): Proto<pb::OpsRequest>,
 ) -> ApiResult<Proto<pb::OpsResponse>> {
     if req.ops.len() > MAX_OPS {
-        return Err(ApiError::too_large(format!(
+        return Err(ApiError::too_large(tr!(
+            "at most {MAX_OPS} operations per request",
             "не больше {MAX_OPS} операций за запрос"
         )));
     }

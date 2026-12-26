@@ -48,6 +48,14 @@ export function language(): string {
   return lang;
 }
 
+/**
+ * Сообщение журнала или внутренней ошибки: русский или английский (как `tr!` в ядре).
+ * В словарях таких строк нет — переводчикам они не нужны.
+ */
+export function tr(en: string, ru: string): string {
+  return lang === "ru" ? ru : en;
+}
+
 export function t(key: Key, params: Record<string, string | number> = {}): string {
   const s = dict[key] ?? en[key];
   const rtl = RTL.has(lang);

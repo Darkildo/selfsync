@@ -2,6 +2,7 @@
 //! смена пароля. Никакого отката к открытому тексту: неверный пароль или
 //! расхождение режимов останавливают синк.
 
+use crate::{tr, trs};
 use std::collections::{BTreeMap, BTreeSet};
 
 use selfsync_proto::v1 as pb;
@@ -126,7 +127,10 @@ pub(crate) async fn check_state(cx: &Ctx, vs: &pb::VaultState) -> SyncResult<()>
                 // получило ответ или было убито до чекпоинта): доводим её сами.
                 cx.log(
                     LogLevel::Warn,
-                    "шифрование включено не до конца: доводим перезаливку",
+                    trs!(
+                        "encryption was not fully turned on: finishing the re-upload",
+                        "шифрование включено не до конца: доводим перезаливку"
+                    ),
                 );
                 cx.with_mut(|s| {
                     s.index.migration = Some(MigrationState {
@@ -140,7 +144,10 @@ pub(crate) async fn check_state(cx: &Ctx, vs: &pb::VaultState) -> SyncResult<()>
             }
             cx.log(
                 LogLevel::Info,
-                "vault зашифрован: переход в зашифрованный режим",
+                trs!(
+                    "the vault is encrypted: switching to encrypted mode",
+                    "vault зашифрован: переход в зашифрованный режим"
+                ),
             );
             switch_to_encrypted(cx, vs.key_version);
             cx.save().await?;
@@ -197,7 +204,10 @@ pub(crate) async fn check_state(cx: &Ctx, vs: &pb::VaultState) -> SyncResult<()>
                 }
                 cx.log(
                     LogLevel::Warn,
-                    "смена ключа не доведена: продолжаем перешифровку",
+                    trs!(
+                        "the key change was not finished: continuing the re-encryption",
+                        "смена ключа не доведена: продолжаем перешифровку"
+                    ),
                 );
                 cx.with_mut(|s| {
                     s.index.migration = Some(MigrationState {
@@ -215,7 +225,10 @@ pub(crate) async fn check_state(cx: &Ctx, vs: &pb::VaultState) -> SyncResult<()>
                 // поколения, что данные (проверен по записи) — перейти на него.
                 cx.log(
                     LogLevel::Info,
-                    format!("ключ шифрования сменён: поколение {server_epoch}, полная сверка"),
+                    tr!(
+                        "encryption key changed: generation {server_epoch}, full reconciliation",
+                        "ключ шифрования сменён: поколение {server_epoch}, полная сверка"
+                    ),
                 );
                 switch_epoch(cx, server_epoch);
                 cx.save().await?;
@@ -241,7 +254,10 @@ fn note_tags(cx: &Ctx, record: &[u8]) -> SyncResult<()> {
         if from == 0 {
             cx.log(
                 LogLevel::Info,
-                format!("подписи записей обязательны с поколения ключа {epoch}"),
+                tr!(
+                    "entry signatures are mandatory from key generation {epoch}",
+                    "подписи записей обязательны с поколения ключа {epoch}"
+                ),
             );
             cx.with_mut(|s| s.index.tags_from = epoch);
         }
@@ -250,7 +266,11 @@ fn note_tags(cx: &Ctx, record: &[u8]) -> SyncResult<()> {
     if from != 0 {
         cx.log(
             LogLevel::Error,
-            "запись ключа на сервере без обязательных подписей записей: сервер её подменил",
+            trs!(
+                "the key record on the server does not require entry signatures: the server has \
+             replaced it",
+                "запись ключа на сервере без обязательных подписей записей: сервер её подменил"
+            ),
         );
         cx.notify(Notice::Tampered { paths: Vec::new() });
         return Err(SyncError::Blocked("tampered_key_record".into()));
@@ -339,7 +359,7 @@ pub(crate) async fn unlock(cx: &Ctx, password: String, remember: bool) -> SyncRe
     if vk.record.is_empty() {
         cx.notify(Notice::Error {
             code: "no_vault_key".into(),
-            message: "vault не зашифрован".into(),
+            message: trs!("the vault is not encrypted", "vault не зашифрован").into(),
         });
         return Ok(());
     }
@@ -353,7 +373,10 @@ pub(crate) async fn unlock(cx: &Ctx, password: String, remember: bool) -> SyncRe
                 s.verified_version = vk.version;
             });
             set_master(cx, master, remember, true, epoch);
-            cx.log(LogLevel::Info, "ключ шифрования раскрыт");
+            cx.log(
+                LogLevel::Info,
+                trs!("encryption key unlocked", "ключ шифрования раскрыт"),
+            );
             cx.with_mut(|s| s.sync_due = Some(s.now));
             Ok(())
         }
@@ -383,7 +406,7 @@ pub(crate) async fn change_password(cx: &Ctx, old: String, new: String) -> SyncR
         if vk.record.is_empty() {
             cx.notify(Notice::Error {
                 code: "no_vault_key".into(),
-                message: "vault не зашифрован".into(),
+                message: trs!("the vault is not encrypted", "vault не зашифрован").into(),
             });
             return Ok(());
         }
@@ -416,7 +439,11 @@ pub(crate) async fn change_password(cx: &Ctx, old: String, new: String) -> SyncR
         }
     }
     Err(SyncError::Protocol(
-        "запись ключа постоянно меняется".into(),
+        trs!(
+            "the key record keeps changing",
+            "запись ключа постоянно меняется"
+        )
+        .into(),
     ))
 }
 
@@ -446,7 +473,7 @@ async fn rewrite_vault_key<T>(
             return Err(SyncError::Http {
                 status: 400,
                 code: "no_vault_key".into(),
-                message: "vault не зашифрован".into(),
+                message: trs!("the vault is not encrypted", "vault не зашифрован").into(),
             });
         }
         let (record, out) = make(&vk.record).map_err(crypto_err)?;
@@ -465,7 +492,11 @@ async fn rewrite_vault_key<T>(
         }
     }
     Err(SyncError::Protocol(
-        "запись ключа постоянно меняется".into(),
+        trs!(
+            "the key record keeps changing",
+            "запись ключа постоянно меняется"
+        )
+        .into(),
     ))
 }
 
@@ -475,7 +506,10 @@ pub(crate) async fn create_recovery(cx: &Ctx, password: String) -> SyncResult<Ui
     let now = cx.now();
     let entropy =
         rewrite_vault_key(cx, |rec| crypto::add_recovery(rec, &password, kdf, now)).await?;
-    cx.log(LogLevel::Info, "создана фраза восстановления");
+    cx.log(
+        LogLevel::Info,
+        trs!("recovery phrase created", "создана фраза восстановления"),
+    );
     Ok(UiResult::RecoveryPhrase {
         words: Phrase(entropy.words()),
     })
@@ -489,7 +523,10 @@ pub(crate) async fn remove_recovery(cx: &Ctx, password: String) -> SyncResult<Ui
         crypto::remove_recovery(rec, &password, kdf, now).map(|r| (r, ()))
     })
     .await?;
-    cx.log(LogLevel::Info, "фраза восстановления удалена");
+    cx.log(
+        LogLevel::Info,
+        trs!("recovery phrase removed", "фраза восстановления удалена"),
+    );
     Ok(UiResult::Ok)
 }
 
@@ -518,7 +555,10 @@ pub(crate) async fn recover(
     set_master(cx, master, remember, false, epoch);
     cx.log(
         LogLevel::Info,
-        "доступ восстановлен фразой: задан новый пароль",
+        trs!(
+            "access restored with the recovery phrase: new password set",
+            "доступ восстановлен фразой: задан новый пароль"
+        ),
     );
     cx.notify(Notice::PasswordChanged);
     cx.with_mut(|s| s.sync_due = Some(s.now));
@@ -572,7 +612,13 @@ pub(crate) async fn enable(
     });
     cx.save().await?;
     api::put_migration(cx, resp.version, 0).await?;
-    cx.log(LogLevel::Info, "шифрование включено: перезаливка vault'а");
+    cx.log(
+        LogLevel::Info,
+        trs!(
+            "encryption is on: re-uploading the vault",
+            "шифрование включено: перезаливка vault'а"
+        ),
+    );
     migrate(cx).await
 }
 
@@ -610,14 +656,22 @@ pub(crate) async fn rekey(cx: &Ctx, password: String, remember: bool) -> SyncRes
     if !same {
         cx.notify(Notice::Error {
             code: "bad_vault_key".into(),
-            message: "ключ на устройстве не совпадает с записью на сервере".into(),
+            message: trs!(
+                "the key on this device does not match the record on the server",
+                "ключ на устройстве не совпадает с записью на сервере"
+            )
+            .into(),
         });
         return Ok(());
     }
     let Some(resp) = api::put_vault_key(cx, rk.record, vk.version).await? else {
         cx.notify(Notice::Error {
             code: "key_changed".into(),
-            message: "запись ключа изменилась на другом устройстве — повторите".into(),
+            message: trs!(
+                "the key record was changed on another device, try again",
+                "запись ключа изменилась на другом устройстве — повторите"
+            )
+            .into(),
         });
         return Ok(());
     };
@@ -649,7 +703,10 @@ pub(crate) async fn rekey(cx: &Ctx, password: String, remember: bool) -> SyncRes
     api::put_migration(cx, resp.version, epoch).await?;
     cx.log(
         LogLevel::Info,
-        format!("ключ шифрования сменён: перешифровка vault'а (поколение {epoch})"),
+        tr!(
+            "encryption key changed: re-encrypting the vault (generation {epoch})",
+            "ключ шифрования сменён: перешифровка vault'а (поколение {epoch})"
+        ),
     );
     migrate(cx).await
 }
@@ -708,7 +765,11 @@ async fn finish_record(cx: &Ctx) -> SyncResult<()> {
         }
     }
     Err(SyncError::Protocol(
-        "запись ключа постоянно меняется".into(),
+        trs!(
+            "the key record keeps changing",
+            "запись ключа постоянно меняется"
+        )
+        .into(),
     ))
 }
 
@@ -727,7 +788,13 @@ pub(crate) async fn migrate(cx: &Ctx) -> SyncResult<()> {
             .vault
             .unwrap_or_default();
         if vs.key_epoch >= state.to_epoch {
-            cx.log(LogLevel::Info, "смену ключа довело другое устройство");
+            cx.log(
+                LogLevel::Info,
+                trs!(
+                    "another device finished the key change",
+                    "смену ключа довело другое устройство"
+                ),
+            );
             cx.with_mut(|s| s.index.migration = None);
             switch_epoch(cx, vs.key_epoch);
             cx.save().await?;
@@ -765,7 +832,11 @@ pub(crate) async fn migrate(cx: &Ctx) -> SyncResult<()> {
                 // Без полной перезаливки purge стёр бы неперезалитое: повтор в
                 // следующем цикле.
                 return Err(SyncError::Io(
-                    "миграция: перезалито не всё, повтор позже".into(),
+                    trs!(
+                        "migration: not everything was re-uploaded, will retry later",
+                        "миграция: перезалито не всё, повтор позже"
+                    )
+                    .into(),
                 ));
             }
         }
@@ -777,7 +848,11 @@ pub(crate) async fn migrate(cx: &Ctx) -> SyncResult<()> {
             // Перезаливка ничего не добавила, а сервер снова отказал: на нём записи,
             // которые здесь не прочитать. Не крутиться — повтор в следующем цикле.
             return Err(SyncError::Io(
-                "миграция: на сервере записи, которые не удалось перешифровать".into(),
+                trs!(
+                    "migration: the server has entries that could not be re-encrypted",
+                    "миграция: на сервере записи, которые не удалось перешифровать"
+                )
+                .into(),
             ));
         }
         refused = Some(max_seq);
@@ -795,14 +870,23 @@ pub(crate) async fn migrate(cx: &Ctx) -> SyncResult<()> {
         cx.with_mut(|s| s.index.migration = None);
         cx.save().await?;
         cx.notify(Notice::RekeyDone);
-        cx.log(LogLevel::Info, "смена ключа завершена");
+        cx.log(
+            LogLevel::Info,
+            trs!("key change finished", "смена ключа завершена"),
+        );
         return Err(SyncError::Restart);
     }
     let kv = state.key_version;
     switch_to_encrypted(cx, kv);
     cx.save().await?;
     cx.notify(Notice::EncryptionEnabled);
-    cx.log(LogLevel::Info, "миграция на шифрование завершена");
+    cx.log(
+        LogLevel::Info,
+        trs!(
+            "migration to encryption finished",
+            "миграция на шифрование завершена"
+        ),
+    );
     Err(SyncError::Restart)
 }
 
@@ -938,7 +1022,10 @@ async fn upload_all(cx: &Ctx, src: Option<&VaultKeys>) -> SyncResult<bool> {
                     None => {
                         cx.log(
                             LogLevel::Error,
-                            format!("миграция: не удалось перезалить {k}"),
+                            tr!(
+                                "migration: could not re-upload {k}",
+                                "миграция: не удалось перезалить {k}"
+                            ),
                         );
                         complete = false;
                         continue;
@@ -949,7 +1036,10 @@ async fn upload_all(cx: &Ctx, src: Option<&VaultKeys>) -> SyncResult<bool> {
                     // Блоба нет на сервере: спасать нечего, purge не блокируем.
                     cx.log(
                         LogLevel::Error,
-                        format!("миграция: блоб {k} пропал на сервере"),
+                        tr!(
+                            "migration: blob {k} is missing on the server",
+                            "миграция: блоб {k} пропал на сервере"
+                        ),
                     );
                     mark_done(cx, k, e.seq);
                     continue;
@@ -998,11 +1088,17 @@ async fn upload_all(cx: &Ctx, src: Option<&VaultKeys>) -> SyncResult<bool> {
                         .map(|l| vp.with_suffix(&l).as_str().to_owned())
                         .find(|c| !taken.contains(c))
                         .ok_or_else(|| {
-                            SyncError::Io(format!("миграция: нет свободного имени для копии {k}"))
+                            SyncError::Io(tr!(
+                                "migration: no free name for a copy of {k}",
+                                "миграция: нет свободного имени для копии {k}"
+                            ))
                         })?;
                     cx.log(
                         LogLevel::Warn,
-                        format!("миграция: открытая версия {k} сохранена копией {copy}"),
+                        tr!(
+                            "migration: the plaintext version of {k} was saved as the copy {copy}",
+                            "миграция: открытая версия {k} сохранена копией {copy}"
+                        ),
                     );
                     taken.insert(copy.clone());
                     let cp = VaultPath::parse(&copy).map_err(|er| SyncError::Io(er.to_string()))?;
@@ -1035,7 +1131,13 @@ async fn upload_all(cx: &Ctx, src: Option<&VaultKeys>) -> SyncResult<bool> {
                 other => {
                     // Conflict: зашифрованная запись сменилась после листинга —
                     // разберёмся на следующем проходе.
-                    cx.log(LogLevel::Warn, format!("миграция {k}: {other:?}, повтор"));
+                    cx.log(
+                        LogLevel::Warn,
+                        tr!(
+                            "migration {k}: {other:?}, retrying",
+                            "миграция {k}: {other:?}, повтор"
+                        ),
+                    );
                     complete = false;
                 }
             }

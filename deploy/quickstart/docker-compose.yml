@@ -28,7 +28,7 @@ x-hardening: &hardening
 services:
   selfsync:
     <<: *hardening
-    image: ghcr.io/darkildo/selfsync:${SELFSYNC_VERSION:?задайте SELFSYNC_VERSION в .env}
+    image: ghcr.io/darkildo/selfsync:${SELFSYNC_VERSION:?set SELFSYNC_VERSION in .env}
     restart: unless-stopped
     tmpfs:
       - /tmp
@@ -37,7 +37,7 @@ services:
       - ./data:/data
       - ./backups:/backups
     environment:
-      SELFSYNC_PUBLIC_URL: https://${DOMAIN:?задайте DOMAIN в .env}
+      SELFSYNC_PUBLIC_URL: https://${DOMAIN:?set DOMAIN in .env}
       # Адрес клиента — из X-Forwarded-For от Caddy (лимит неудачных попыток).
       SELFSYNC_TRUSTED_PROXY: "1"
       SELFSYNC_LOG: info

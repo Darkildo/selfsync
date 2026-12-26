@@ -1,5 +1,6 @@
 //! Блобы и resumable-загрузки.
 
+use selfsync_core::{tr, trs};
 use std::io::SeekFrom;
 
 use axum::Extension;
@@ -23,7 +24,12 @@ use crate::quota;
 use crate::state::AppState;
 
 fn parse_hash(s: &str) -> ApiResult<Hash> {
-    Hash::from_hex(s).ok_or_else(|| ApiError::bad_request("bad_hash", "хэш — 64 hex-символа"))
+    Hash::from_hex(s).ok_or_else(|| {
+        ApiError::bad_request(
+            "bad_hash",
+            trs!("the hash must be 64 hex characters", "хэш — 64 hex-символа"),
+        )
+    })
 }
 
 fn content_length(h: &HeaderMap) -> Option<u64> {
@@ -35,7 +41,10 @@ pub async fn missing(
     Proto(req): Proto<pb::HashList>,
 ) -> ApiResult<Proto<pb::HashList>> {
     if req.hashes.len() > 10_000 {
-        return Err(ApiError::too_large("не больше 10000 хэшей за запрос"));
+        return Err(ApiError::too_large(trs!(
+            "at most 10000 hashes per request",
+            "не больше 10000 хэшей за запрос"
+        )));
     }
     let store = a.vault.blobs.clone();
     let hashes = tokio::task::spawn_blocking(move || {
@@ -76,7 +85,7 @@ async fn settle_wanted(a: &AuthCtx, h: Hash) -> ApiResult<()> {
         .db(move |c, _| Ok(crate::db::vault::unwant_blob(c, &h)?))
         .await?
     {
-        tracing::info!(blob = %h.to_hex(), device = a.device_id, "запрошенный блоб залит устройством");
+        tracing::info!(blob = %h.to_hex(), device = a.device_id, "{}", tr!("a device uploaded the requested blob", "запрошенный блоб залит устройством"));
     }
     Ok(())
 }
@@ -84,7 +93,10 @@ async fn settle_wanted(a: &AuthCtx, h: Hash) -> ApiResult<()> {
 fn stream_error(e: StreamError) -> ApiError {
     match e {
         StreamError::Io(e) => ApiError::internal(e),
-        StreamError::Body => ApiError::bad_request("body_aborted", "тело запроса оборвалось"),
+        StreamError::Body => ApiError::bad_request(
+            "body_aborted",
+            trs!("the request body was cut off", "тело запроса оборвалось"),
+        ),
     }
 }
 
@@ -103,9 +115,10 @@ pub async fn put_blob(
     }
     let declared = content_length(req.headers());
     if declared.is_some_and(|n| n > limit) {
-        return Err(ApiError::too_large(
-            "больше 8 МиБ — используйте /v1/uploads",
-        ));
+        return Err(ApiError::too_large(trs!(
+            "over 8 MiB: use /v1/uploads",
+            "больше 8 МиБ — используйте /v1/uploads"
+        )));
     }
     // Без Content-Length размер узнаём по ходу записи: квота и лимит файла — её предел.
     let room = quota::check_new_blob(&st, &a.vault, h, declared.unwrap_or(0)).await?;
@@ -132,16 +145,21 @@ pub async fn put_blob(
         }
         WriteOutcome::HashMismatch { received } => Err(ApiError::bad_request(
             "hash_mismatch",
-            "содержимое не совпадает с хэшем",
+            trs!(
+                "the contents do not match the hash",
+                "содержимое не совпадает с хэшем"
+            ),
         )
         .log_detail(format!("received={received}"))),
         WriteOutcome::TooLarge if room.quota < file_limit => Err(quota::vault_full()),
-        WriteOutcome::TooLarge if file_limit < limit => {
-            Err(ApiError::too_large("файл больше лимита vault'а"))
-        }
-        WriteOutcome::TooLarge => Err(ApiError::too_large(
-            "больше 8 МиБ — используйте /v1/uploads",
-        )),
+        WriteOutcome::TooLarge if file_limit < limit => Err(ApiError::too_large(trs!(
+            "the file exceeds the vault's limit",
+            "файл больше лимита vault'а"
+        ))),
+        WriteOutcome::TooLarge => Err(ApiError::too_large(trs!(
+            "over 8 MiB: use /v1/uploads",
+            "больше 8 МиБ — используйте /v1/uploads"
+        ))),
     }
 }
 
@@ -213,7 +231,7 @@ pub async fn get_blob(
             let mut r = ApiError::new(
                 StatusCode::RANGE_NOT_SATISFIABLE,
                 "bad_range",
-                "неверный Range",
+                trs!("invalid Range", "неверный Range"),
             )
             .into_response();
             r.headers_mut().insert(
@@ -280,10 +298,17 @@ pub async fn upload_start(
     Extension(a): Extension<AuthCtx>,
     Proto(req): Proto<pb::UploadStart>,
 ) -> ApiResult<Proto<pb::UploadState>> {
-    let h = Hash::from_slice(&req.hash)
-        .ok_or_else(|| ApiError::bad_request("bad_hash", "хэш должен быть 32 байта"))?;
+    let h = Hash::from_slice(&req.hash).ok_or_else(|| {
+        ApiError::bad_request(
+            "bad_hash",
+            trs!("the hash must be 32 bytes", "хэш должен быть 32 байта"),
+        )
+    })?;
     if req.size > st.config.max_blob_size {
-        return Err(ApiError::too_large("файл больше лимита сервера"));
+        return Err(ApiError::too_large(trs!(
+            "the file exceeds the server's limit",
+            "файл больше лимита сервера"
+        )));
     }
     if a.vault.blobs.exists(&h) {
         settle_wanted(&a, h).await?;
@@ -360,7 +385,8 @@ async fn load_upload(a: &AuthCtx, id: &str) -> ApiResult<(Hash, u64)> {
         })
         .await?;
     let (h, size) = row.ok_or_else(|| ApiError::not_found("upload_not_found"))?;
-    let h = Hash::from_slice(&h).ok_or_else(|| ApiError::internal("битый хэш загрузки"))?;
+    let h = Hash::from_slice(&h)
+        .ok_or_else(|| ApiError::internal(trs!("damaged upload hash", "битый хэш загрузки")))?;
     Ok((h, u(size)))
 }
 
@@ -400,17 +426,29 @@ pub async fn upload_part(
 ) -> ApiResult<Proto<pb::UploadState>> {
     let (_, size) = load_upload(&a, &id).await?;
     let (start, end, total) = parse_content_range(req.headers()).ok_or_else(|| {
-        ApiError::bad_request("bad_content_range", "нужен Content-Range: bytes a-b/total")
+        ApiError::bad_request(
+            "bad_content_range",
+            trs!(
+                "Content-Range: bytes a-b/total is required",
+                "нужен Content-Range: bytes a-b/total"
+            ),
+        )
     })?;
     if total != size || end < start || end >= size {
         return Err(ApiError::bad_request(
             "bad_content_range",
-            "диапазон не соответствует загрузке",
+            trs!(
+                "the range does not match the upload",
+                "диапазон не соответствует загрузке"
+            ),
         ));
     }
     let part_len = end - start + 1;
     if part_len > st.config.max_body_size {
-        return Err(ApiError::too_large("часть больше SELFSYNC_MAX_BODY_SIZE"));
+        return Err(ApiError::too_large(trs!(
+            "the part exceeds SELFSYNC_MAX_BODY_SIZE",
+            "часть больше SELFSYNC_MAX_BODY_SIZE"
+        )));
     }
     let body = req.into_body().into_data_stream();
     let outcome = a
@@ -440,14 +478,18 @@ pub async fn upload_part(
         }
         AppendOutcome::OffsetMismatch { current } => Err(ApiError::conflict(
             "offset_mismatch",
-            format!("текущее смещение {current}"),
+            tr!("current offset {current}", "текущее смещение {current}"),
         )),
-        AppendOutcome::TooLarge { .. } => {
-            Err(ApiError::too_large("часть выходит за размер загрузки"))
-        }
+        AppendOutcome::TooLarge { .. } => Err(ApiError::too_large(trs!(
+            "the part goes beyond the upload size",
+            "часть выходит за размер загрузки"
+        ))),
         AppendOutcome::Busy => Err(ApiError::conflict(
             "upload_busy",
-            "загрузка уже пишется другим запросом",
+            trs!(
+                "another request is already writing this upload",
+                "загрузка уже пишется другим запросом"
+            ),
         )),
     }
 }
@@ -484,16 +526,23 @@ pub async fn upload_commit(
     if len != size {
         return Err(ApiError::conflict(
             "upload_incomplete",
-            format!("принято {len} из {size} байт"),
+            tr!(
+                "{len} of {size} bytes received",
+                "принято {len} из {size} байт"
+            ),
         ));
     }
     if actual != h {
         let _ = tokio::fs::remove_file(&path).await;
         remove_row(&a, id).await?;
-        return Err(
-            ApiError::bad_request("hash_mismatch", "содержимое не совпадает с хэшем")
-                .log_detail(format!("received={len}")),
-        );
+        return Err(ApiError::bad_request(
+            "hash_mismatch",
+            trs!(
+                "the contents do not match the hash",
+                "содержимое не совпадает с хэшем"
+            ),
+        )
+        .log_detail(format!("received={len}")));
     }
     let store = a.vault.blobs.clone();
     if tokio::task::spawn_blocking(move || store.finalize(&path, &h)).await?? {

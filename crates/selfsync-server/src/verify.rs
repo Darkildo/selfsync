@@ -9,6 +9,7 @@
 //! `uploads/` не трогается; блоб, появившийся во время обхода, проверится в следующий
 //! раз.
 
+use selfsync_core::{tr, trs};
 use std::collections::HashSet;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -107,14 +108,14 @@ fn hash_file(path: &Path) -> io::Result<(Hash, u64)> {
 
 fn show_path(bytes: &[u8]) -> String {
     match canonical_decode(bytes) {
-        Ok(p) if p.encrypted => "(зашифрованный путь)".to_owned(),
+        Ok(p) if p.encrypted => trs!("(encrypted path)", "(зашифрованный путь)").to_owned(),
         Ok(p) => p
             .segments
             .iter()
             .map(|s| String::from_utf8_lossy(s).into_owned())
             .collect::<Vec<_>>()
             .join("/"),
-        Err(_) => "(путь не разбирается)".to_owned(),
+        Err(_) => trs!("(path cannot be parsed)", "(путь не разбирается)").to_owned(),
     }
 }
 
@@ -146,17 +147,25 @@ fn paths_of(c: &Connection, h: &Hash) -> rusqlite::Result<Vec<String>> {
 
 fn check_key(c: &Connection) -> rusqlite::Result<Option<String>> {
     match meta_blob(c, "vault_key")? {
-        Some(rec) => Ok(selfsync_core::crypto::parse_record(&rec)
-            .err()
-            .map(|e| format!("запись ключа шифрования не разбирается: {e}"))),
+        Some(rec) => Ok(selfsync_core::crypto::parse_record(&rec).err().map(|e| {
+            tr!(
+                "cannot parse the encryption key record: {e}",
+                "запись ключа шифрования не разбирается: {e}"
+            )
+        })),
         None => {
             let encrypted: bool = c.query_row(
                 "SELECT EXISTS(SELECT 1 FROM files WHERE substr(path, 1, 1) = x'01')",
                 [],
                 |r| r.get(0),
             )?;
-            Ok(encrypted
-                .then(|| "есть зашифрованные пути, но нет записи ключа шифрования".to_owned()))
+            Ok(encrypted.then(|| {
+                trs!(
+                    "there are encrypted paths but no encryption key record",
+                    "есть зашифрованные пути, но нет записи ключа шифрования"
+                )
+                .to_owned()
+            }))
         }
     }
 }
@@ -172,8 +181,12 @@ impl Progress {
         if self.on && self.last.elapsed() >= Duration::from_secs(1) {
             self.last = Instant::now();
             eprintln!(
-                "vault {name}: {done}/{total} блобов, {}",
-                crate::cmd::fmt_bytes(bytes)
+                "{}",
+                tr!(
+                    "vault {name}: {done}/{total} blobs, {}",
+                    "vault {name}: {done}/{total} блобов, {}",
+                    crate::cmd::fmt_bytes(bytes)
+                )
             );
         }
     }
@@ -278,7 +291,7 @@ pub fn verify_vault(
         match quarantine(&v.blobs, h) {
             Ok(()) => want.push(*h),
             Err(e) => {
-                tracing::warn!(blob = %h.to_hex(), error = %e, "битый блоб не убран в карантин")
+                tracing::warn!(blob = %h.to_hex(), error = %e, "{}", tr!("corrupt blob not moved to quarantine", "битый блоб не убран в карантин"))
             }
         }
     }
@@ -338,7 +351,7 @@ fn repair(
         .map(|d| d.join("blobs").join(&hex[..2]).join(&hex))
         .find(|p| p.is_file())
     else {
-        return Err("нет в бэкапе");
+        return Err(trs!("not in the backup", "нет в бэкапе"));
     };
     let attempt = || -> io::Result<bool> {
         let tmp = store.temp_path()?;
@@ -359,10 +372,16 @@ fn repair(
     };
     match attempt() {
         Ok(true) => Ok(()),
-        Ok(false) => Err("в бэкапе тоже повреждён"),
+        Ok(false) => Err(trs!(
+            "also corrupt in the backup",
+            "в бэкапе тоже повреждён"
+        )),
         Err(e) => {
-            tracing::warn!(blob = %hex, error = %e, "восстановление из бэкапа не удалось");
-            Err("ошибка ввода-вывода при восстановлении")
+            tracing::warn!(blob = %hex, error = %e, "{}", tr!("restoring from the backup failed", "восстановление из бэкапа не удалось"));
+            Err(trs!(
+                "I/O error while restoring",
+                "ошибка ввода-вывода при восстановлении"
+            ))
         }
     }
 }

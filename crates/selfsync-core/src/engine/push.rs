@@ -4,6 +4,7 @@
 //! затем папки от глубоких к мелким). Переименование и правку одного файла
 //! отправляют в разных раундах: Put по новому пути нужна ревизия после Rename.
 
+use crate::{tr, trs};
 use selfsync_proto::v1 as pb;
 
 use super::api;
@@ -226,7 +227,10 @@ fn note_hash_mismatch(cx: &Ctx, key: &str, hash: Hash, obs: &LocalObs) -> bool {
     });
     cx.log(
         LogLevel::Warn,
-        format!("{key}: сервер не сошёлся с хэшем блоба {hash} ({count}/{MISMATCH_LIMIT})"),
+        tr!(
+            "{key}: the server disagrees on the hash of blob {hash} ({count}/{MISMATCH_LIMIT})",
+            "{key}: сервер не сошёлся с хэшем блоба {hash} ({count}/{MISMATCH_LIMIT})"
+        ),
     );
     if count < MISMATCH_LIMIT {
         return false;
@@ -280,7 +284,8 @@ fn warn_non_portable(cx: &Ctx, items: &[Item]) {
         if cx.with_mut(|s| s.notified.insert(format!("portable:{bad}"))) {
             cx.log(
                 LogLevel::Warn,
-                format!("{bad}: имя не создать на Windows и Android — туда файл не попадёт"),
+                tr!("{bad}: the name cannot be created on Windows and Android, the file will not reach \
+                 them", "{bad}: имя не создать на Windows и Android — туда файл не попадёт"),
             );
             cx.notify(Notice::NonPortableName { path: bad });
         }
@@ -517,7 +522,10 @@ async fn send_batch(cx: &Ctx, batch: Vec<Item>) -> SyncResult<()> {
                     }
                 }
                 Err(SyncError::QuotaExceeded(m)) => {
-                    cx.log(LogLevel::Warn, format!("{key}: не отправлен — {m}"));
+                    cx.log(
+                        LogLevel::Warn,
+                        tr!("{key}: not sent: {m}", "{key}: не отправлен — {m}"),
+                    );
                     hold_for_quota(cx, key);
                     skipped.push(key.clone());
                 }
@@ -574,7 +582,11 @@ async fn send_batch(cx: &Ctx, batch: Vec<Item>) -> SyncResult<()> {
     }
     if resp.results.len() != prepared.len() {
         return Err(SyncError::Protocol(
-            "число результатов не совпадает с числом операций".into(),
+            trs!(
+                "the number of results does not match the number of operations",
+                "число результатов не совпадает с числом операций"
+            )
+            .into(),
         ));
     }
     for (p, r) in prepared.into_iter().zip(resp.results) {
@@ -586,7 +598,9 @@ async fn send_batch(cx: &Ctx, batch: Vec<Item>) -> SyncResult<()> {
 async fn handle_result(cx: &Ctx, p: Prepared, r: pb::OpResult) -> SyncResult<()> {
     use pb::op_result::Result as R;
     let Some(r) = r.result else {
-        return Err(SyncError::Protocol("пустой результат операции".into()));
+        return Err(SyncError::Protocol(
+            trs!("empty operation result", "пустой результат операции").into(),
+        ));
     };
     cx.log(
         LogLevel::Debug,
@@ -679,7 +693,10 @@ async fn handle_result(cx: &Ctx, p: Prepared, r: pb::OpResult) -> SyncResult<()>
             // Блоб пропал между загрузкой и операцией (gc): повторим в следующем раунде.
             cx.log(
                 LogLevel::Warn,
-                format!("блоб пропал на сервере, повтор: {item:?}"),
+                tr!(
+                    "a blob is missing on the server, retrying: {item:?}",
+                    "блоб пропал на сервере, повтор: {item:?}"
+                ),
             );
         }
         (item, R::Rejected(rj)) => {
@@ -712,7 +729,12 @@ async fn handle_result(cx: &Ctx, p: Prepared, r: pb::OpResult) -> SyncResult<()>
             });
             cx.log(
                 LogLevel::Warn,
-                format!("сервер отклонил {key}: {} {}", rj.code, rj.message),
+                tr!(
+                    "the server rejected {key}: {} {}",
+                    "сервер отклонил {key}: {} {}",
+                    rj.code,
+                    rj.message
+                ),
             );
             cx.notify(Notice::Rejected {
                 path: key,
@@ -721,7 +743,9 @@ async fn handle_result(cx: &Ctx, p: Prepared, r: pb::OpResult) -> SyncResult<()>
         }
         (item, R::Conflict(c)) => {
             let Some(e) = c.server else {
-                return Err(SyncError::Protocol("Conflict без записи".into()));
+                return Err(SyncError::Protocol(
+                    trs!("Conflict without an entry", "Conflict без записи").into(),
+                ));
             };
             let key = match &item {
                 Item::Put { key } | Item::Delete { key } | Item::Mkdir { key } => key,
@@ -776,7 +800,10 @@ async fn handle_result(cx: &Ctx, p: Prepared, r: pb::OpResult) -> SyncResult<()>
                 Item::Mkdir { key } => {
                     cx.log(
                         LogLevel::Warn,
-                        format!("на месте папки {key} на сервере файл"),
+                        tr!(
+                            "the server has a file in place of the folder {key}",
+                            "на месте папки {key} на сервере файл"
+                        ),
                     );
                     cx.with_mut(|s| {
                         if let Some(f) = s.index.files.get_mut(&key) {

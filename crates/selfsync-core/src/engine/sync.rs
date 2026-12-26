@@ -7,6 +7,7 @@ use super::pull::pull;
 use super::push::push;
 use super::scan::scan;
 use super::types::{LogLevel, Notice, SyncState};
+use crate::{tr, trs};
 
 /// `require_encryption`: до скана и отправки узнать, есть ли у vault'а ключ. Нет —
 /// включить шифрование, если его ждут (тогда проход начнётся заново уже с ключом),
@@ -76,13 +77,19 @@ async fn one_pass(cx: &Ctx) -> SyncResult<bool> {
         if forgot > 0 {
             cx.log(
                 LogLevel::Info,
-                format!("исключения: забыто путей {forgot} (на сервере ничего не меняется)"),
+                tr!(
+                    "exclusions: paths forgotten: {forgot} (nothing changes on the server)",
+                    "исключения: забыто путей {forgot} (на сервере ничего не меняется)"
+                ),
             );
         }
         if replay {
             cx.log(
                 LogLevel::Info,
-                "исключения сузились: журнал сервера перечитывается с начала",
+                trs!(
+                    "exclusions became narrower: reading the server's change log from the start",
+                    "исключения сузились: журнал сервера перечитывается с начала"
+                ),
             );
         }
         cx.save().await?;
@@ -113,7 +120,10 @@ async fn one_pass(cx: &Ctx) -> SyncResult<bool> {
                     Err(SyncError::ReadOnly) => {
                         cx.log(
                             LogLevel::Info,
-                            "устройство только для чтения: отправка отключена",
+                            trs!(
+                                "read-only device: sending is off",
+                                "устройство только для чтения: отправка отключена"
+                            ),
                         );
                         cx.with_mut(|s| s.set_read_only(None));
                     }

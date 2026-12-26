@@ -3,6 +3,7 @@
 //! копятся и потом дают один запуск с объединённым списком путей. Ошибка или
 //! таймаут хука синк не останавливают.
 
+use selfsync_core::tr;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -83,7 +84,14 @@ pub async fn run_once(dir: &Path, cfg: &HookConfig, batch: &Batch) {
         text.push('\n');
     }
     if let Err(e) = std::fs::write(&list, text) {
-        tracing::warn!("хук: список изменений не записан ({}): {e}", list.display());
+        tracing::warn!(
+            "{}",
+            tr!(
+                "hook: the list of changes was not written ({}): {e}",
+                "хук: список изменений не записан ({}): {e}",
+                list.display()
+            )
+        );
     }
     let mut cmd = shell(&cfg.command);
     cmd.current_dir(dir)
@@ -98,21 +106,31 @@ pub async fn run_once(dir: &Path, cfg: &HookConfig, batch: &Batch) {
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            tracing::error!("хук не запустился: {e}");
+            tracing::error!(
+                "{}",
+                tr!("the hook did not start: {e}", "хук не запустился: {e}")
+            );
             return;
         }
     };
     tracing::info!(
-        "хук: {} (пришло {}, отправлено {}, путей {})",
-        cfg.command,
-        batch.pulled,
-        batch.pushed,
-        batch.paths.len()
+        "{}",
+        tr!(
+            "hook: {} (pulled {}, pushed {}, paths {})",
+            "хук: {} (пришло {}, отправлено {}, путей {})",
+            cfg.command,
+            batch.pulled,
+            batch.pushed,
+            batch.paths.len()
+        )
     );
     match tokio::time::timeout(cfg.timeout, child.wait()).await {
-        Ok(Ok(st)) if st.success() => tracing::info!("хук выполнен"),
-        Ok(Ok(st)) => tracing::warn!("хук завершился с ошибкой: {st}"),
-        Ok(Err(e)) => tracing::warn!("хук: {e}"),
+        Ok(Ok(st)) if st.success() => tracing::info!("{}", tr!("hook finished", "хук выполнен")),
+        Ok(Ok(st)) => tracing::warn!(
+            "{}",
+            tr!("the hook failed: {st}", "хук завершился с ошибкой: {st}")
+        ),
+        Ok(Err(e)) => tracing::warn!("{}", tr!("hook: {e}", "хук: {e}")),
         Err(_) => {
             // Вся группа: `sh -c` мог запустить дочерние процессы.
             #[cfg(unix)]
@@ -124,8 +142,12 @@ pub async fn run_once(dir: &Path, cfg: &HookConfig, batch: &Batch) {
             }
             let _ = child.kill().await;
             tracing::warn!(
-                "хук не уложился в {} и остановлен",
-                humantime::format_duration(cfg.timeout)
+                "{}",
+                tr!(
+                    "the hook did not finish within {} and was stopped",
+                    "хук не уложился в {} и остановлен",
+                    humantime::format_duration(cfg.timeout)
+                )
             );
         }
     }

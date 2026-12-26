@@ -1,3 +1,4 @@
+use selfsync_core::{tr, trs};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -15,10 +16,10 @@ use selfsync_core::index::Index;
 #[command(
     name = "selfsync-cli",
     version,
-    about = "Синхронизация папки с сервером selfsync"
+    about = trs!("Sync a folder with a selfsync server", "Синхронизация папки с сервером selfsync")
 )]
 struct Cli {
-    /// Синхронизируемая папка.
+    #[arg(help = trs!("Folder to sync", "Синхронизируемая папка"))]
     #[arg(long, global = true, default_value = ".")]
     dir: PathBuf,
     #[command(subcommand)]
@@ -27,169 +28,189 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Подключить папку токеном (`selfsync token add` на сервере).
+    #[command(about = trs!("Connect the folder with a token (`selfsync token add` on the server)", "Подключить папку токеном (`selfsync token add` на сервере)"))]
     Init {
         #[arg(long)]
         server: String,
         #[arg(long, env = "SELFSYNC_TOKEN")]
         token: String,
-        /// Имя устройства (по умолчанию — имя машины).
+        #[arg(help = trs!("Device name (default: the name of this machine)", "Имя устройства (по умолчанию — имя машины)"))]
         #[arg(long)]
         name: Option<String>,
-        /// Сервер работает постоянно (socket/serve): long-poll вместо опроса.
+        #[arg(help = trs!("The server is always running (socket/serve): long-poll instead of polling", "Сервер работает постоянно (socket/serve): long-poll вместо опроса"))]
         #[arg(long)]
         use_wait: bool,
     },
-    /// Подключить папку одноразовым кодом (`selfsync link`, «Подключить новое
-    /// устройство» или `selfsync-cli join`). Если устройство с кодом передаёт ключ
-    /// шифрования, ключ приходит сюда — пароль не нужен (только с терминалом).
+    #[command(about = trs!("Connect the folder with a one-time code (`selfsync link`, “Connect a new device” or \
+         `selfsync-cli join`). If the device showing the code sends the encryption key, it \
+         arrives here and no password is needed (only with a terminal)", "Подключить папку одноразовым кодом (`selfsync link`, «Подключить новое устройство» \
+         или `selfsync-cli join`). Если устройство с кодом передаёт ключ шифрования, ключ \
+         приходит сюда — пароль не нужен (только с терминалом)"))]
     Connect {
         #[arg(long, required_unless_present = "link")]
         server: Option<String>,
         #[arg(long, required_unless_present = "link")]
         code: Option<String>,
-        /// Ссылка подключения вместо --server и --code: страница сервера
-        /// (`https://…/join/<код>`) или `obsidian://selfsync-connect?…` из QR.
+        #[arg(help = trs!("Connect link instead of --server and --code: the server's page \
+             (`https://…/join/<code>`) or `obsidian://selfsync-connect?…` from the QR code", "Ссылка подключения вместо --server и --code: страница сервера \
+             (`https://…/join/<код>`) или `obsidian://selfsync-connect?…` из QR"))]
         #[arg(long, conflicts_with_all = ["server", "code"])]
         link: Option<String>,
         #[arg(long)]
         name: Option<String>,
         #[arg(long)]
         use_wait: bool,
-        /// Не ждать ключ шифрования от устройства с кодом (пароль — при `run`).
+        #[arg(help = trs!("Do not wait for the encryption key from the device showing the code (the password is \
+             asked at `run`)", "Не ждать ключ шифрования от устройства с кодом (пароль — при `run`)"))]
         #[arg(long)]
         no_handoff: bool,
     },
-    /// Подключить новое устройство: одноразовый код, ссылка и QR. Если ключ
-    /// шифрования здесь есть (запомнен или --password-file), окно ждёт новое
-    /// устройство и с вашего согласия передаёт ему ключ (только с терминалом).
-    /// QR с секретом обмена остаётся в истории терминала: секрет одноразовый и без
-    /// вашего согласия ключа не даёт, но экран и журнал терминала лучше не показывать.
+    #[command(about = trs!("Connect a new device: one-time code, link and QR code. If the encryption key is here \
+         (remembered or from --password-file), the command waits for the new device and sends \
+         it the key with your consent (only with a terminal). The QR code with the exchange \
+         secret stays in the terminal history: the secret is one-time and gives no key \
+         without your consent, but do not show the screen or the terminal log to others", "Подключить новое устройство: одноразовый код, ссылка и QR. Если ключ шифрования \
+         здесь есть (запомнен или --password-file), окно ждёт новое устройство и с вашего \
+         согласия передаёт ему ключ (только с терминалом). QR с секретом обмена остаётся в \
+         истории терминала: секрет одноразовый и без вашего согласия ключа не даёт, но экран \
+         и журнал терминала лучше не показывать"))]
     Join {
-        /// Имя будущего устройства (можно изменить при подключении).
+        #[arg(help = trs!("Name of the new device (it can be changed when connecting)", "Имя будущего устройства (можно изменить при подключении)"))]
         #[arg(long, default_value = "new device")]
         name: String,
-        /// Подключить устройство только для чтения.
+        #[arg(help = trs!("Connect the device as read-only", "Подключить устройство только для чтения"))]
         #[arg(long)]
         read_only: bool,
-        /// Файл с паролем шифрования (или SELFSYNC_PASSWORD), если ключ не запомнен.
+        #[arg(help = trs!("File with the encryption password (or SELFSYNC_PASSWORD), if the key is not \
+             remembered", "Файл с паролем шифрования (или SELFSYNC_PASSWORD), если ключ не запомнен"))]
         #[arg(long)]
         password_file: Option<PathBuf>,
-        /// Не передавать ключ шифрования: только код.
+        #[arg(help = trs!("Do not send the encryption key, only the code", "Не передавать ключ шифрования: только код"))]
         #[arg(long)]
         no_handoff: bool,
     },
-    /// Синхронизировать: следить за папкой до Ctrl-C (или один цикл с --once).
+    #[command(about = trs!("Sync: watch the folder until Ctrl-C (or run one cycle with --once)", "Синхронизировать: следить за папкой до Ctrl-C (или один цикл с --once)"))]
     Run {
         #[arg(long)]
         once: bool,
-        /// Файл с паролем шифрования (или переменная SELFSYNC_PASSWORD).
+        #[arg(help = trs!("File with the encryption password (or the SELFSYNC_PASSWORD variable)", "Файл с паролем шифрования (или переменная SELFSYNC_PASSWORD)"))]
         #[arg(long)]
         password_file: Option<PathBuf>,
-        /// Не запоминать ключ в .selfsync/key.
+        #[arg(help = trs!("Do not remember the key in .selfsync/key", "Не запоминать ключ в .selfsync/key"))]
         #[arg(long)]
         no_remember: bool,
-        /// Команда оболочки после каждого цикла, который что-то изменил (в папке, с
-        /// SELFSYNC_DIR, SELFSYNC_PULLED, SELFSYNC_PUSHED, SELFSYNC_CHANGES_FILE).
-        /// По умолчанию — `exec` из .selfsync/config.toml.
+        #[arg(help = trs!("Shell command to run after every cycle that changed something (in the folder, with \
+             SELFSYNC_DIR, SELFSYNC_PULLED, SELFSYNC_PUSHED, SELFSYNC_CHANGES_FILE). Default: \
+             `exec` from .selfsync/config.toml", "Команда оболочки после каждого цикла, который что-то изменил (в папке, с \
+             SELFSYNC_DIR, SELFSYNC_PULLED, SELFSYNC_PUSHED, SELFSYNC_CHANGES_FILE). По умолчанию \
+             — `exec` из .selfsync/config.toml"))]
         #[arg(long)]
         exec: Option<String>,
-        /// Хук дольше этого останавливается (по умолчанию 10m).
+        #[arg(help = trs!("Stop the hook if it runs longer than this (default: 10m)", "Хук дольше этого останавливается (по умолчанию 10m)"))]
         #[arg(long)]
         exec_timeout: Option<String>,
-        /// Отправить удаления, на которых синк остановился: в папке не нашлось
-        /// многих файлов, которые здесь были (страховка от сбоя ФС).
+        #[arg(help = trs!("Send the deletions that sync stopped at: many files that used to be in the folder \
+             were not found (protection against file system failures)", "Отправить удаления, на которых синк остановился: в папке не нашлось многих файлов, \
+             которые здесь были (страховка от сбоя ФС)"))]
         #[arg(long)]
         allow_deletes: bool,
-        /// Перечитать и сверить содержимое всех файлов, не доверяя размеру и времени
-        /// изменения (правки, которые их не изменили: `cp -p`, `rsync -t`, грубое
-        /// время на FAT): найденные отличия уходят как обычные правки.
+        #[arg(help = trs!("Read and compare the contents of all files instead of trusting their size and \
+             modification time (for edits that change neither: `cp -p`, `rsync -t`, coarse times \
+             on FAT); any differences are sent as ordinary edits", "Перечитать и сверить содержимое всех файлов, не доверяя размеру и времени изменения \
+             (правки, которые их не изменили: `cp -p`, `rsync -t`, грубое время на FAT): \
+             найденные отличия уходят как обычные правки"))]
         #[arg(long)]
         verify_content: bool,
     },
-    /// Включить сквозное шифрование vault'а (пароль понадобится всем устройствам).
+    #[command(about = trs!("Turn on end-to-end encryption of the vault (all devices will need the password)", "Включить сквозное шифрование vault'а (пароль понадобится всем устройствам)"))]
     Encrypt {
-        /// Файл с паролем (или переменная SELFSYNC_PASSWORD).
+        #[arg(help = trs!("File with the password (or the SELFSYNC_PASSWORD variable)", "Файл с паролем (или переменная SELFSYNC_PASSWORD)"))]
         #[arg(long)]
         password_file: Option<PathBuf>,
-        /// Создать и фразу восстановления (24 слова в stdout, один раз). Запись ключа
-        /// станет формата 2: плагин и CLI 0.1.x её не откроют — обновите все устройства.
+        #[arg(help = trs!("Also create a recovery phrase (24 words to stdout, once). The key record moves to \
+             format 2, which plugin and CLI 0.1.x cannot open: update all devices", "Создать и фразу восстановления (24 слова в stdout, один раз). Запись ключа станет \
+             формата 2: плагин и CLI 0.1.x её не откроют — обновите все устройства"))]
         #[arg(long)]
         recovery: bool,
     },
-    /// Фраза восстановления зашифрованного vault'а.
+    #[command(about = trs!("Recovery phrase of an encrypted vault", "Фраза восстановления зашифрованного vault'а"))]
     #[command(subcommand)]
     Recovery(RecoveryCmd),
-    /// Забыли пароль: раскрыть vault фразой восстановления и задать новый пароль.
+    #[command(about = trs!("Forgot the password: unlock the vault with the recovery phrase and set a new \
+         password", "Забыли пароль: раскрыть vault фразой восстановления и задать новый пароль"))]
     Recover {
-        /// Файл с 24 словами (иначе — ввод с терминала).
+        #[arg(help = trs!("File with the 24 words (otherwise typed in the terminal)", "Файл с 24 словами (иначе — ввод с терминала)"))]
         #[arg(long)]
         phrase_file: Option<PathBuf>,
-        /// Файл с новым паролем (иначе — ввод с терминала).
+        #[arg(help = trs!("File with the new password (otherwise typed in the terminal)", "Файл с новым паролем (иначе — ввод с терминала)"))]
         #[arg(long)]
         new_password_file: Option<PathBuf>,
-        /// Не запоминать ключ в .selfsync/key.
+        #[arg(help = trs!("Do not remember the key in .selfsync/key", "Не запоминать ключ в .selfsync/key"))]
         #[arg(long)]
         no_remember: bool,
     },
-    /// Сменить ключ шифрования (после отзыва устройства): vault перешифровывается
-    /// новым ключом под тем же паролем, другие устройства попросят пароль заново.
+    #[command(about = trs!("Change the encryption key (after revoking a device): the vault is re-encrypted with \
+         a new key under the same password, and other devices ask for the password again", "Сменить ключ шифрования (после отзыва устройства): vault перешифровывается новым \
+         ключом под тем же паролем, другие устройства попросят пароль заново"))]
     Rekey {
-        /// Файл с паролем (или переменная SELFSYNC_PASSWORD).
+        #[arg(help = trs!("File with the password (or the SELFSYNC_PASSWORD variable)", "Файл с паролем (или переменная SELFSYNC_PASSWORD)"))]
         #[arg(long)]
         password_file: Option<PathBuf>,
     },
-    /// Состояние: подключение, очередь, конфликты.
+    #[command(about = trs!("Status: connection, queue, conflicts", "Состояние: подключение, очередь, конфликты"))]
     Status,
-    /// Проверить соединение по шагам: адрес и сертификат, прокси, версия, часы,
-    /// токен, лимит размера запроса, long-poll. Без синка; код выхода 1 при отказе.
+    #[command(about = trs!("Check the connection step by step: address and certificate, proxy, version, clock, \
+         token, request size limit, long-poll. Does not sync; exit code 1 on failure", "Проверить соединение по шагам: адрес и сертификат, прокси, версия, часы, токен, \
+         лимит размера запроса, long-poll. Без синка; код выхода 1 при отказе"))]
     Check,
-    /// История файла: ревизии на сервере (номер, дата, размер, устройство).
+    #[command(about = trs!("File history: revisions on the server (number, date, size, device)", "История файла: ревизии на сервере (номер, дата, размер, устройство)"))]
     History {
-        /// Путь внутри папки.
+        #[arg(help = trs!("Path inside the folder", "Путь внутри папки"))]
         path: String,
         #[command(flatten)]
         v: VaultArgs,
     },
-    /// Корзина сервера: удалённые файлы и когда они сотрутся окончательно.
+    #[command(about = trs!("Server trash: deleted files and when they will be erased for good", "Корзина сервера: удалённые файлы и когда они сотрутся окончательно"))]
     Trash {
-        /// Показать и те, чей срок уже вышел (сотрутся при ближайшем sweep).
+        #[arg(help = trs!("Also show those whose time has run out (erased at the next sweep)", "Показать и те, чей срок уже вышел (сотрутся при ближайшем sweep)"))]
         #[arg(long)]
         all: bool,
         #[command(flatten)]
         v: VaultArgs,
     },
-    /// Вернуть файлы из корзины сервера.
+    #[command(about = trs!("Bring files back from the server's trash", "Вернуть файлы из корзины сервера"))]
     Restore {
         #[arg(required = true)]
         paths: Vec<String>,
         #[command(flatten)]
         v: VaultArgs,
     },
-    /// Стереть файлы из корзины сервера окончательно (вместе с историей).
+    #[command(about = trs!("Erase files from the server's trash for good (with their history)", "Стереть файлы из корзины сервера окончательно (вместе с историей)"))]
     Purge {
         #[arg(required = true)]
         paths: Vec<String>,
-        /// Подтверждение: без него ничего не стирается.
+        #[arg(help = trs!("Confirmation: nothing is erased without it", "Подтверждение: без него ничего не стирается"))]
         #[arg(long)]
         yes: bool,
         #[command(flatten)]
         v: VaultArgs,
     },
-    /// Стереть старые версии файла на сервере (освободить место). Текущая версия и
-    /// последняя перед удалением остаются.
+    #[command(about = trs!("Erase old versions of a file on the server (to free space). The current version and \
+         the last one before a deletion are kept", "Стереть старые версии файла на сервере (освободить место). Текущая версия и \
+         последняя перед удалением остаются"))]
     PurgeHistory {
         path: String,
-        /// Стереть ревизии старше этой (по умолчанию — все старые).
+        #[arg(help = trs!("Erase revisions older than this one (default: all old ones)", "Стереть ревизии старше этой (по умолчанию — все старые)"))]
         #[arg(long)]
         before: Option<u64>,
-        /// Подтверждение: без него ничего не стирается.
+        #[arg(help = trs!("Confirmation: nothing is erased without it", "Подтверждение: без него ничего не стирается"))]
         #[arg(long)]
         yes: bool,
         #[command(flatten)]
         v: VaultArgs,
     },
-    /// Откатить файл к ревизии (неотправленная текущая версия остаётся копией рядом).
+    #[command(about = trs!("Roll a file back to a revision (an unsent current version is kept as a copy next to \
+         it)", "Откатить файл к ревизии (неотправленная текущая версия остаётся копией рядом)"))]
     Revert {
         path: String,
         #[arg(long)]
@@ -197,23 +218,23 @@ enum Cmd {
         #[command(flatten)]
         v: VaultArgs,
     },
-    /// Нерешённые конфликты.
+    #[command(about = trs!("Unresolved conflicts", "Нерешённые конфликты"))]
     Conflicts {
         #[command(flatten)]
         v: VaultArgs,
     },
-    /// Файлы, не скачанные из-за лимита `max_download_size`.
+    #[command(about = trs!("Files not downloaded because of the `max_download_size` limit", "Файлы, не скачанные из-за лимита `max_download_size`"))]
     Skipped {
         #[command(flatten)]
         v: VaultArgs,
     },
-    /// Скачать пропущенный файл несмотря на лимит (дальше он синхронизируется).
+    #[command(about = trs!("Download a skipped file despite the limit (it is synced from then on)", "Скачать пропущенный файл несмотря на лимит (дальше он синхронизируется)"))]
     Download {
         path: String,
         #[command(flatten)]
         v: VaultArgs,
     },
-    /// Решить конфликт: оставить обе версии, свою или серверную.
+    #[command(about = trs!("Resolve a conflict: keep both versions, yours or the server's", "Решить конфликт: оставить обе версии, свою или серверную"))]
     Resolve {
         id: u64,
         #[arg(long, value_enum)]
@@ -232,6 +253,8 @@ const RECOVERY_MIN: &str = "0.2.1";
 const REKEY_MIN: &str = "0.11.0";
 
 fn main() -> ExitCode {
+    // До разбора аргументов: справка тоже на языке процесса.
+    selfsync_core::lang::init();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("SELFSYNC_LOG")
@@ -253,7 +276,7 @@ fn main() -> ExitCode {
     match rt.block_on(real_main(cli)) {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("ошибка: {e:#}");
+            eprintln!("{}", tr!("error: {e:#}", "ошибка: {e:#}"));
             ExitCode::FAILURE
         }
     }
@@ -267,23 +290,32 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
             let cmd = VaultCommand::Ui(UiCommand::History { path: path.clone() });
             return vault_command(&dir, v, cmd, |r, json| {
                 let UiResult::History { revisions } = r else {
-                    anyhow::bail!("неожиданный ответ: {r:?}");
+                    anyhow::bail!(
+                        "{}",
+                        tr!("unexpected response: {r:?}", "неожиданный ответ: {r:?}")
+                    );
                 };
                 if json {
                     return print_json(&revisions);
                 }
                 if revisions.is_empty() {
-                    println!("у {path} нет истории на сервере");
+                    println!(
+                        "{}",
+                        tr!(
+                            "{path} has no history on the server",
+                            "у {path} нет истории на сервере"
+                        )
+                    );
                 }
                 for x in revisions {
                     let what = if x.deleted {
-                        "удалён".to_owned()
+                        trs!("deleted", "удалён").to_owned()
                     } else {
-                        format!("{} байт", x.size)
+                        tr!("{} bytes", "{} байт", x.size)
                     };
                     let from = x
                         .renamed_from
-                        .map(|f| format!(" (из {f})"))
+                        .map(|f| tr!(" (from {f})", " (из {f})"))
                         .unwrap_or_default();
                     println!(
                         "{}\t{}\t{what}\t#{}{from}",
@@ -306,7 +338,10 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
             .unwrap_or(i64::MAX);
             return vault_command(&dir, v, cmd, |r, json| {
                 let UiResult::Deleted { items } = r else {
-                    anyhow::bail!("неожиданный ответ: {r:?}");
+                    anyhow::bail!(
+                        "{}",
+                        tr!("unexpected response: {r:?}", "неожиданный ответ: {r:?}")
+                    );
                 };
                 let items: Vec<_> = items
                     .into_iter()
@@ -316,15 +351,19 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
                     return print_json(&items);
                 }
                 if items.is_empty() {
-                    println!("корзина пуста");
+                    println!("{}", tr!("the trash is empty", "корзина пуста"));
                 }
                 for x in items {
                     println!(
-                        "{}\tудалён {}\tсотрётся {}\t{} байт",
-                        x.path,
-                        fmt_time(x.deleted_at),
-                        fmt_time(x.expires_at),
-                        x.size
+                        "{}",
+                        tr!(
+                            "{}\tdeleted {}\terased on {}\t{} bytes",
+                            "{}\tудалён {}\tсотрётся {}\t{} байт",
+                            x.path,
+                            fmt_time(x.deleted_at),
+                            fmt_time(x.expires_at),
+                            x.size
+                        )
                     );
                 }
                 Ok(())
@@ -336,19 +375,28 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
             let cmd = VaultCommand::Ui(UiCommand::RestoreDeleted { paths });
             return vault_command(&dir, v, cmd, |r, json| {
                 let UiResult::Restored { count } = r else {
-                    anyhow::bail!("неожиданный ответ: {r:?}");
+                    anyhow::bail!(
+                        "{}",
+                        tr!("unexpected response: {r:?}", "неожиданный ответ: {r:?}")
+                    );
                 };
                 if json {
                     return print_json(&serde_json::json!({ "count": count }));
                 }
-                println!("восстановлено: {count}");
+                println!("{}", tr!("restored: {count}", "восстановлено: {count}"));
                 Ok(())
             })
             .await;
         }
         Cmd::Purge { paths, yes, v } => {
             if !yes {
-                anyhow::bail!("стирание из корзины необратимо: добавьте --yes");
+                anyhow::bail!(
+                    "{}",
+                    tr!(
+                        "erasing from the trash cannot be undone: add --yes",
+                        "стирание из корзины необратимо: добавьте --yes"
+                    )
+                );
             }
             let paths = paths.iter().map(|p| vault_path(&dir, p)).collect();
             let cmd = VaultCommand::Ui(UiCommand::PurgeDeleted {
@@ -357,12 +405,18 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
             });
             return vault_command(&dir, v, cmd, |r, json| {
                 let UiResult::Restored { count } = r else {
-                    anyhow::bail!("неожиданный ответ: {r:?}");
+                    anyhow::bail!(
+                        "{}",
+                        tr!("unexpected response: {r:?}", "неожиданный ответ: {r:?}")
+                    );
                 };
                 if json {
                     return print_json(&serde_json::json!({ "count": count }));
                 }
-                println!("стёрто окончательно: {count}");
+                println!(
+                    "{}",
+                    tr!("erased for good: {count}", "стёрто окончательно: {count}")
+                );
                 Ok(())
             })
             .await;
@@ -374,7 +428,13 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
             v,
         } => {
             if !yes {
-                anyhow::bail!("стирание старых версий необратимо: добавьте --yes");
+                anyhow::bail!(
+                    "{}",
+                    tr!(
+                        "erasing old versions cannot be undone: add --yes",
+                        "стирание старых версий необратимо: добавьте --yes"
+                    )
+                );
             }
             let path = vault_path(&dir, &path);
             let cmd = VaultCommand::Ui(UiCommand::PurgeHistory {
@@ -383,12 +443,21 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
             });
             return vault_command(&dir, v, cmd, |r, json| {
                 let UiResult::Restored { count } = r else {
-                    anyhow::bail!("неожиданный ответ: {r:?}");
+                    anyhow::bail!(
+                        "{}",
+                        tr!("unexpected response: {r:?}", "неожиданный ответ: {r:?}")
+                    );
                 };
                 if json {
                     return print_json(&serde_json::json!({ "count": count }));
                 }
-                println!("{path}: стёрто старых версий — {count}");
+                println!(
+                    "{}",
+                    tr!(
+                        "{path}: old versions erased: {count}",
+                        "{path}: стёрто старых версий — {count}"
+                    )
+                );
                 Ok(())
             })
             .await;
@@ -403,7 +472,13 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
                 if json {
                     return print_json(&serde_json::json!({ "ok": true }));
                 }
-                println!("{path}: ревизия {rev} восстановлена");
+                println!(
+                    "{}",
+                    tr!(
+                        "{path}: revision {rev} restored",
+                        "{path}: ревизия {rev} восстановлена"
+                    )
+                );
                 Ok(())
             })
             .await;
@@ -412,16 +487,29 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
             let cmd = VaultCommand::Ui(UiCommand::Conflicts);
             return vault_command(&dir, v, cmd, |r, json| {
                 let UiResult::Conflicts { items } = r else {
-                    anyhow::bail!("неожиданный ответ: {r:?}");
+                    anyhow::bail!(
+                        "{}",
+                        tr!("unexpected response: {r:?}", "неожиданный ответ: {r:?}")
+                    );
                 };
                 if json {
                     return print_json(&items);
                 }
                 if items.is_empty() {
-                    println!("конфликтов нет");
+                    println!("{}", tr!("no conflicts", "конфликтов нет"));
                 }
                 for c in items {
-                    println!("{}\t{}\tкопия {}\t{}", c.id, c.path, c.copy, fmt_time(c.at));
+                    println!(
+                        "{}",
+                        tr!(
+                            "{}\t{}\tcopy {}\t{}",
+                            "{}\t{}\tкопия {}\t{}",
+                            c.id,
+                            c.path,
+                            c.copy,
+                            fmt_time(c.at)
+                        )
+                    );
                 }
                 Ok(())
             })
@@ -431,13 +519,16 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
             let cmd = VaultCommand::Ui(UiCommand::Skipped);
             return vault_command(&dir, v, cmd, |r, json| {
                 let UiResult::Skipped { files } = r else {
-                    anyhow::bail!("неожиданный ответ: {r:?}");
+                    anyhow::bail!(
+                        "{}",
+                        tr!("unexpected response: {r:?}", "неожиданный ответ: {r:?}")
+                    );
                 };
                 if json {
                     return print_json(&files);
                 }
                 if files.is_empty() {
-                    println!("пропущенных нет");
+                    println!("{}", tr!("no skipped files", "пропущенных нет"));
                 }
                 for f in files {
                     println!("{}\t{}", f.path, f.size);
@@ -459,9 +550,15 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
             if json {
                 print_json(&serde_json::json!({ "path": path, "downloaded": ok }))?;
             } else if ok {
-                println!("скачан: {path}");
+                println!("{}", tr!("downloaded: {path}", "скачан: {path}"));
             } else {
-                eprintln!("{path}: не скачался — подробности в журнале, повторите позже");
+                eprintln!(
+                    "{}",
+                    tr!(
+                        "{path}: not downloaded; see the log for details and try again later",
+                        "{path}: не скачался — подробности в журнале, повторите позже"
+                    )
+                );
             }
             return Ok(if ok { code } else { ExitCode::from(1) });
         }
@@ -477,14 +574,20 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
                 .and_then(|b| Index::decode(&b).ok())
                 .is_some_and(|idx| idx.conflicts.iter().any(|c| c.id == id));
             if !known {
-                anyhow::bail!("конфликта {id} нет: список — selfsync-cli conflicts");
+                anyhow::bail!(
+                    "{}",
+                    tr!(
+                        "no conflict {id}: list them with selfsync-cli conflicts",
+                        "конфликта {id} нет: список — selfsync-cli conflicts"
+                    )
+                );
             }
             let cmd = VaultCommand::Resolve { id, choice };
             return vault_command(&dir, v, cmd, |_, json| {
                 if json {
                     return print_json(&serde_json::json!({ "ok": true }));
                 }
-                println!("конфликт {id} решён");
+                println!("{}", tr!("conflict {id} resolved", "конфликт {id} решён"));
                 Ok(())
             })
             .await;
@@ -495,7 +598,8 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
             name,
             use_wait,
         } => {
-            std::fs::create_dir_all(&dir).with_context(|| format!("папка {}", dir.display()))?;
+            std::fs::create_dir_all(&dir)
+                .with_context(|| tr!("folder {}", "папка {}", dir.display()))?;
             let mut cfg = Config::load(&dir).unwrap_or_default();
             cfg.server = server.trim_end_matches('/').to_owned();
             cfg.token = token;
@@ -505,10 +609,14 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
             }
             cfg.save(&dir)?;
             println!(
-                "папка {} подключена к {}; синк: selfsync-cli run --dir {}",
-                dir.display(),
-                cfg.server,
-                dir.display()
+                "{}",
+                tr!(
+                    "folder {} is connected to {}; to sync: selfsync-cli run --dir {}",
+                    "папка {} подключена к {}; синк: selfsync-cli run --dir {}",
+                    dir.display(),
+                    cfg.server,
+                    dir.display()
+                )
             );
         }
         Cmd::Connect {
@@ -522,13 +630,14 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
             let (server, code, secret, check) = match link {
                 Some(l) => {
                     let l = handoff::parse_link(&l).context(
-                        "ссылка не разобрана: нужна https://…/join/<код> или obsidian://selfsync-connect?…",
+                        trs!("cannot parse the link: expected https://…/join/<code> or \
+                         obsidian://selfsync-connect?…", "ссылка не разобрана: нужна https://…/join/<код> или obsidian://selfsync-connect?…"),
                     )?;
                     (l.server, l.code, l.secret, l.check)
                 }
                 None => (
-                    server.context("нужен --server")?,
-                    code.context("нужен --code")?,
+                    server.context(trs!("--server is required", "нужен --server"))?,
+                    code.context(trs!("--code is required", "нужен --code"))?,
                     None,
                     None,
                 ),
@@ -564,20 +673,37 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
                     cfg.device_name = device_name;
                     cfg.use_wait = use_wait;
                     cfg.save(&dir)?;
-                    println!("подключено к vault «{vault}» как «{}»", cfg.device_name);
+                    println!(
+                        "{}",
+                        tr!(
+                            "connected to vault “{vault}” as “{}”",
+                            "подключено к vault «{vault}» как «{}»",
+                            cfg.device_name
+                        )
+                    );
                     if commit.is_none() && check.is_some() {
                         // QR обещал обмен, а сервер обязательства не прислал: ключ так
                         // или иначе не примется — нейтрально, без догадок.
                         eprintln!(
-                            "обмен ключом недоступен: введите пароль при run. Если на \
+                            "{}",
+                            tr!(
+                                "key exchange is not available: enter the password at run. If the exchange was not \
+                             cancelled on the device showing the code, this may be tampering",
+                                "обмен ключом недоступен: введите пароль при run. Если на \
                              устройстве с кодом обмен не отменяли — возможна подмена"
+                            )
                         );
                     }
                     if let Some(commit) = commit {
                         if no_handoff || !handoff::interactive() {
                             eprintln!(
-                                "устройство с кодом готово передать ключ шифрования, но обмен \
+                                "{}",
+                                tr!(
+                                    "the device showing the code is ready to send the encryption key, but the exchange is \
+                                 turned off or there is no terminal: run will need the password",
+                                    "устройство с кодом готово передать ключ шифрования, но обмен \
                                  выключен или нет терминала: пароль понадобится при run"
+                                )
                             );
                         } else {
                             let mut sess = Session::new(
@@ -599,13 +725,31 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
                             .await?;
                             match got {
                                 handoff::Exchange::Done => {
-                                    println!("ключ шифрования сохранён в {STATE_DIR}/key");
+                                    println!(
+                                        "{}",
+                                        tr!(
+                                            "encryption key saved to {STATE_DIR}/key",
+                                            "ключ шифрования сохранён в {STATE_DIR}/key"
+                                        )
+                                    );
                                 }
                                 handoff::Exchange::Refused => {
-                                    eprintln!("ключ не получен: пароль понадобится при run");
+                                    eprintln!(
+                                        "{}",
+                                        tr!(
+                                            "key not received: run will need the password",
+                                            "ключ не получен: пароль понадобится при run"
+                                        )
+                                    );
                                 }
                                 handoff::Exchange::Interrupted => {
-                                    eprintln!("прервано: пароль понадобится при run");
+                                    eprintln!(
+                                        "{}",
+                                        tr!(
+                                            "interrupted: run will need the password",
+                                            "прервано: пароль понадобится при run"
+                                        )
+                                    );
                                     // Чтение ответа в отдельном потоке не прервать —
                                     // выйти, не дожидаясь его.
                                     std::process::exit(130);
@@ -617,10 +761,23 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
                 UiResult::Error {
                     code, retry_after, ..
                 } if code == "rate_limited" => anyhow::bail!(
-                    "слишком много неверных кодов с этого адреса, подождите {retry_after} с"
+                    "{}",
+                    tr!(
+                        "too many wrong codes from this address, wait {retry_after} s",
+                        "слишком много неверных кодов с этого адреса, подождите {retry_after} с"
+                    )
                 ),
-                UiResult::Error { message, .. } => anyhow::bail!("сервер отказал: {message}"),
-                other => anyhow::bail!("неожиданный ответ: {other:?}"),
+                UiResult::Error { message, .. } => anyhow::bail!(
+                    "{}",
+                    tr!("the server refused: {message}", "сервер отказал: {message}")
+                ),
+                other => anyhow::bail!(
+                    "{}",
+                    tr!(
+                        "unexpected response: {other:?}",
+                        "неожиданный ответ: {other:?}"
+                    )
+                ),
             }
         }
         Cmd::Join {
@@ -658,17 +815,30 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
                     secret,
                     check,
                 } => (code, url, expires_at, secret, check),
-                UiResult::Error { message, .. } => anyhow::bail!("сервер отказал: {message}"),
-                other => anyhow::bail!("неожиданный ответ: {other:?}"),
+                UiResult::Error { message, .. } => anyhow::bail!(
+                    "{}",
+                    tr!("the server refused: {message}", "сервер отказал: {message}")
+                ),
+                other => anyhow::bail!(
+                    "{}",
+                    tr!(
+                        "unexpected response: {other:?}",
+                        "неожиданный ответ: {other:?}"
+                    )
+                ),
             };
             println!(
-                "Ссылка подключения «{name}»{} (одноразовая, до {}):",
-                if read_only {
-                    " только для чтения"
-                } else {
-                    ""
-                },
-                fmt_time(expires_at)
+                "{}",
+                tr!(
+                    "Connect link for “{name}”{} (one-time, valid until {}):",
+                    "Ссылка подключения «{name}»{} (одноразовая, до {}):",
+                    if read_only {
+                        trs!(" (read-only)", " только для чтения")
+                    } else {
+                        ""
+                    },
+                    fmt_time(expires_at)
+                )
             );
             println!("{url}\n");
             // С обменом QR ведёт сразу в Obsidian и несёт секрет: сервер его не видит.
@@ -677,10 +847,20 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
                 _ => url.clone(),
             };
             print!("{}", handoff::render_qr(&qr)?);
-            println!("\nКод для ручного ввода: {code}");
             println!(
-                "Другая папка: selfsync-cli connect --server {} --code {code}",
-                cfg.server
+                "{}",
+                tr!(
+                    "\nCode for manual entry: {code}",
+                    "\nКод для ручного ввода: {code}"
+                )
+            );
+            println!(
+                "{}",
+                tr!(
+                    "Another folder: selfsync-cli connect --server {} --code {code}",
+                    "Другая папка: selfsync-cli connect --server {} --code {code}",
+                    cfg.server
+                )
             );
             if secret.is_some() {
                 let deadline = expires_at + handoff::WAIT_MS;
@@ -700,8 +880,13 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
                 }
             } else if want {
                 eprintln!(
-                    "ключ шифрования по коду не передаётся (vault не зашифрован, ключа здесь \
+                    "{}",
+                    tr!(
+                        "the encryption key is not sent with this code (the vault is not encrypted, the key \
+                     is not on this device (use --password-file), or the server is older than 0.5.0)",
+                        "ключ шифрования по коду не передаётся (vault не зашифрован, ключа здесь \
                      нет — --password-file — или сервер старее 0.5.0)"
+                    )
                 );
             }
         }
@@ -718,8 +903,9 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
             let hook = match exec.or_else(|| cfg.exec.clone()) {
                 Some(command) if !command.trim().is_empty() => {
                     let timeout = match exec_timeout.or_else(|| cfg.exec_timeout.clone()) {
-                        Some(t) => humantime::parse_duration(t.trim())
-                            .with_context(|| format!("неверный таймаут хука: {t}"))?,
+                        Some(t) => humantime::parse_duration(t.trim()).with_context(|| {
+                            tr!("invalid hook timeout: {t}", "неверный таймаут хука: {t}")
+                        })?,
                         None => selfsync_cli::hook::DEFAULT_TIMEOUT,
                     };
                     Some(selfsync_cli::hook::HookConfig { command, timeout })
@@ -744,8 +930,10 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
                 RecoveryCmd::Create { password_file } => (password_file, true),
                 RecoveryCmd::Remove { password_file } => (password_file, false),
             };
-            let password = read_password(password_file)?
-                .context("нужен пароль: --password-file или SELFSYNC_PASSWORD")?;
+            let password = read_password(password_file)?.context(trs!(
+                "a password is required: --password-file or SELFSYNC_PASSWORD",
+                "нужен пароль: --password-file или SELFSYNC_PASSWORD"
+            ))?;
             let cmd = if create {
                 UiCommand::CreateRecovery {
                     password: password.clone(),
@@ -758,7 +946,16 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
             // Пароль нужен и синку перед командой, если ключ ещё не запомнен.
             let cfg = Config::load(&dir)?;
             if create {
-                warn_old_devices(&dir, &cfg, RECOVERY_MIN, "запись ключа с фразой").await;
+                warn_old_devices(
+                    &dir,
+                    &cfg,
+                    RECOVERY_MIN,
+                    trs!(
+                        "a key record with a recovery phrase",
+                        "запись ключа с фразой"
+                    ),
+                )
+                .await;
             }
             let (o, r) =
                 runner::with_vault(&dir, &cfg, Some(password), true, VaultCommand::Ui(cmd)).await?;
@@ -766,20 +963,34 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
                 Some(UiResult::RecoveryPhrase { words }) => {
                     runner::print_phrase(&words);
                     eprintln!(
-                        "Запись ключа теперь формата 2: устройствам нужен плагин или CLI с \
+                        "{}",
+                        tr!(
+                            "The key record now has format 2: devices need a plugin or CLI that supports recovery \
+                         phrases.",
+                            "Запись ключа теперь формата 2: устройствам нужен плагин или CLI с \
                          поддержкой фразы восстановления."
+                        )
                     );
                     Ok(outcome(o))
                 }
                 Some(UiResult::Ok) => {
-                    println!("фраза восстановления удалена");
+                    println!(
+                        "{}",
+                        tr!("recovery phrase removed", "фраза восстановления удалена")
+                    );
                     Ok(outcome(o))
                 }
                 Some(UiResult::Error { message, .. }) => {
-                    eprintln!("ошибка: {message}");
+                    eprintln!("{}", tr!("error: {message}", "ошибка: {message}"));
                     Ok(ExitCode::from(1))
                 }
-                Some(other) => anyhow::bail!("неожиданный ответ: {other:?}"),
+                Some(other) => anyhow::bail!(
+                    "{}",
+                    tr!(
+                        "unexpected response: {other:?}",
+                        "неожиданный ответ: {other:?}"
+                    )
+                ),
                 None => Ok(outcome(o)),
             };
         }
@@ -789,13 +1000,24 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
             no_remember,
         } => {
             let cfg = Config::load(&dir)?;
-            let phrase = read_secret(phrase_file, "фраза восстановления (24 слова)")?;
+            let phrase = read_secret(
+                phrase_file,
+                trs!(
+                    "recovery phrase (24 words)",
+                    "фраза восстановления (24 слова)"
+                ),
+            )?;
             // Проверка до сети: номер неверного слова сразу.
             if let Err(e) = selfsync_core::crypto::RecoveryEntropy::from_phrase(&phrase) {
-                anyhow::bail!("фраза: {e}");
+                anyhow::bail!("{}", tr!("phrase: {e}", "фраза: {e}"));
             }
-            let new_password = read_secret(new_password_file, "новый пароль")?;
-            anyhow::ensure!(!new_password.is_empty(), "пустой пароль");
+            let new_password =
+                read_secret(new_password_file, trs!("new password", "новый пароль"))?;
+            anyhow::ensure!(
+                !new_password.is_empty(),
+                "{}",
+                tr!("empty password", "пустой пароль")
+            );
             let r = runner::folder_command(
                 &dir,
                 &cfg,
@@ -807,10 +1029,16 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
             )
             .await?;
             if let UiResult::Error { message, .. } = r {
-                eprintln!("ошибка: {message}");
+                eprintln!("{}", tr!("error: {message}", "ошибка: {message}"));
                 return Ok(ExitCode::from(1));
             }
-            eprintln!("доступ восстановлен, пароль заменён; синхронизация…");
+            eprintln!(
+                "{}",
+                tr!(
+                    "access restored, password replaced; syncing…",
+                    "доступ восстановлен, пароль заменён; синхронизация…"
+                )
+            );
             let opts = Options {
                 once: true,
                 watch: false,
@@ -829,10 +1057,21 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
             recovery,
         } => {
             let cfg = Config::load(&dir)?;
-            let password = read_password(password_file)?
-                .context("нужен пароль: --password-file или SELFSYNC_PASSWORD")?;
+            let password = read_password(password_file)?.context(trs!(
+                "a password is required: --password-file or SELFSYNC_PASSWORD",
+                "нужен пароль: --password-file или SELFSYNC_PASSWORD"
+            ))?;
             if recovery {
-                warn_old_devices(&dir, &cfg, RECOVERY_MIN, "запись ключа с фразой").await;
+                warn_old_devices(
+                    &dir,
+                    &cfg,
+                    RECOVERY_MIN,
+                    trs!(
+                        "a key record with a recovery phrase",
+                        "запись ключа с фразой"
+                    ),
+                )
+                .await;
             }
             let opts = Options {
                 once: true,
@@ -847,15 +1086,23 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
             };
             let code = outcome(runner::run(&dir, &cfg, opts).await?);
             if code == ExitCode::SUCCESS {
-                println!("шифрование включено; на других устройствах понадобится этот пароль");
+                println!(
+                    "{}",
+                    tr!(
+                        "encryption is on; other devices will need this password",
+                        "шифрование включено; на других устройствах понадобится этот пароль"
+                    )
+                );
             }
             return Ok(code);
         }
         Cmd::Rekey { password_file } => {
-            let password = read_password(password_file)?
-                .context("нужен пароль: --password-file или SELFSYNC_PASSWORD")?;
+            let password = read_password(password_file)?.context(trs!(
+                "a password is required: --password-file or SELFSYNC_PASSWORD",
+                "нужен пароль: --password-file или SELFSYNC_PASSWORD"
+            ))?;
             let cfg = Config::load(&dir)?;
-            warn_old_devices(&dir, &cfg, REKEY_MIN, "смену ключа").await;
+            warn_old_devices(&dir, &cfg, REKEY_MIN, trs!("the key change", "смену ключа")).await;
             let cmd = UiCommand::Rekey {
                 password: password.clone(),
                 remember: true,
@@ -864,15 +1111,27 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
                 runner::with_vault(&dir, &cfg, Some(password), true, VaultCommand::Ui(cmd)).await?;
             return match r {
                 Some(UiResult::Ok) if o == Outcome::Synced => {
-                    println!("ключ шифрования сменён; на других устройствах понадобится пароль");
+                    println!(
+                        "{}",
+                        tr!(
+                            "encryption key changed; other devices will need the password",
+                            "ключ шифрования сменён; на других устройствах понадобится пароль"
+                        )
+                    );
                     Ok(outcome(o))
                 }
                 Some(UiResult::Ok) => {
-                    eprintln!("перешифровка не закончена — она продолжится при следующем `run`");
+                    eprintln!(
+                        "{}",
+                        tr!(
+                            "re-encryption is not finished; it will continue at the next `run`",
+                            "перешифровка не закончена — она продолжится при следующем `run`"
+                        )
+                    );
                     Ok(outcome(o))
                 }
                 Some(UiResult::Error { message, .. }) => {
-                    eprintln!("ошибка: {message}");
+                    eprintln!("{}", tr!("error: {message}", "ошибка: {message}"));
                     Ok(ExitCode::from(1))
                 }
                 _ => Ok(outcome(o)),
@@ -882,7 +1141,10 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
             let cfg = Config::load(&dir)?;
             let r = runner::folder_command(&dir, &cfg, UiCommand::Diagnose).await?;
             let UiResult::Diagnosis { checks } = r else {
-                anyhow::bail!("неожиданный ответ: {r:?}");
+                anyhow::bail!(
+                    "{}",
+                    tr!("unexpected response: {r:?}", "неожиданный ответ: {r:?}")
+                );
             };
             let mut failed = false;
             for c in &checks {
@@ -903,7 +1165,7 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         Cmd::Status => {
             let cfg = Config::load(&dir)?;
-            println!("сервер:     {}", cfg.server);
+            println!("{}", tr!("server:     {}", "сервер:     {}", cfg.server));
             println!(
                 "vault:      {}",
                 if cfg.vault.is_empty() {
@@ -912,14 +1174,22 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
                     &cfg.vault
                 }
             );
-            println!("устройство: {}", cfg.device_name);
+            println!(
+                "{}",
+                tr!("device:     {}", "устройство: {}", cfg.device_name)
+            );
             if dir.join(".git").exists()
                 && !selfsync_core::exclude::Excludes::new(&cfg.excludes).is_excluded(".git/HEAD")
             {
                 println!(
-                    "внимание:   .git не исключён — репозиторий уйдёт на все устройства; \
+                    "{}",
+                    tr!(
+                        "warning:    .git is not excluded, so the repository will go to every device; add \
+                     \".git/\" to excludes in {}",
+                        "внимание:   .git не исключён — репозиторий уйдёт на все устройства; \
                      добавьте \".git/\" в excludes в {}",
-                    Config::path(&dir).display()
+                        Config::path(&dir).display()
+                    )
                 );
             }
             match std::fs::read(dir.join(STATE_DIR).join("index.bin"))
@@ -932,37 +1202,70 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
                         .values()
                         .filter(|f| !f.folder && f.local.is_some())
                         .count();
-                    println!("файлов:     {files}");
-                    println!("к отправке: {}", idx.pending_count());
+                    println!("{}", tr!("files:      {files}", "файлов:     {files}"));
                     println!(
-                        "шифрование: {}",
-                        if matches!(idx.mode, selfsync_core::index::VaultMode::Plain) {
-                            "нет"
-                        } else {
-                            "да"
-                        }
+                        "{}",
+                        tr!("to send:    {}", "к отправке: {}", idx.pending_count())
                     );
-                    println!("курсор:     {}", idx.last_seq);
+                    println!(
+                        "{}",
+                        tr!(
+                            "encryption: {}",
+                            "шифрование: {}",
+                            if matches!(idx.mode, selfsync_core::index::VaultMode::Plain) {
+                                trs!("no", "нет")
+                            } else {
+                                trs!("yes", "да")
+                            }
+                        )
+                    );
+                    println!("{}", tr!("cursor:     {}", "курсор:     {}", idx.last_seq));
                     if dir.join(STATE_DIR).join(runner::READ_ONLY_MARKER).exists() {
-                        println!("режим:      только чтение (локальные правки не отправляются)");
+                        println!(
+                            "{}",
+                            tr!(
+                                "mode:       read-only (local edits are not sent)",
+                                "режим:      только чтение (локальные правки не отправляются)"
+                            )
+                        );
                     }
                     if let Some(s) = std::fs::read(dir.join(STATE_DIR).join(runner::SERVER_MARKER))
                         .ok()
                         .and_then(|b| serde_json::from_slice::<runner::ServerState>(&b).ok())
                     {
                         if s.storage != StorageHealth::default() {
-                            println!("хранилище:  {}", storage_line(&s.storage));
+                            println!(
+                                "{}",
+                                tr!("storage:    {}", "хранилище:  {}", storage_line(&s.storage))
+                            );
                         }
                         if let Some(q) = quota_line(&s.quota) {
-                            println!("место:      {q}");
+                            println!("{}", tr!("space:      {q}", "место:      {q}"));
                         }
                     }
                     for c in &idx.conflicts {
-                        println!("конфликт:   {} → копия {}", c.path, c.copy);
+                        println!(
+                            "{}",
+                            tr!(
+                                "conflict:   {} → copy {}",
+                                "конфликт:   {} → копия {}",
+                                c.path,
+                                c.copy
+                            )
+                        );
                     }
                 }
-                Some(Err(e)) => println!("индекс:     повреждён ({e})"),
-                None => println!("индекс:     ещё не синхронизировалось"),
+                Some(Err(e)) => println!(
+                    "{}",
+                    tr!("index:      damaged ({e})", "индекс:     повреждён ({e})")
+                ),
+                None => println!(
+                    "{}",
+                    tr!(
+                        "index:      not synced yet",
+                        "индекс:     ещё не синхронизировалось"
+                    )
+                ),
             }
         }
     }
@@ -971,13 +1274,13 @@ async fn real_main(cli: Cli) -> anyhow::Result<ExitCode> {
 
 #[derive(Subcommand)]
 enum RecoveryCmd {
-    /// Создать фразу (или новую вместо прежней: та перестанет работать).
+    #[command(about = trs!("Create a phrase (or a new one that replaces the old: the old one stops working)", "Создать фразу (или новую вместо прежней: та перестанет работать)"))]
     Create {
-        /// Файл с паролем (или переменная SELFSYNC_PASSWORD).
+        #[arg(help = trs!("File with the password (or the SELFSYNC_PASSWORD variable)", "Файл с паролем (или переменная SELFSYNC_PASSWORD)"))]
         #[arg(long)]
         password_file: Option<PathBuf>,
     },
-    /// Удалить фразу восстановления.
+    #[command(about = trs!("Remove the recovery phrase", "Удалить фразу восстановления"))]
     Remove {
         #[arg(long)]
         password_file: Option<PathBuf>,
@@ -996,7 +1299,11 @@ fn read_secret(file: Option<PathBuf>, prompt: &str) -> anyhow::Result<String> {
     let stdin = std::io::stdin();
     anyhow::ensure!(
         stdin.is_terminal(),
-        "нет терминала: передайте файл ({prompt})"
+        "{}",
+        tr!(
+            "no terminal: pass a file ({prompt})",
+            "нет терминала: передайте файл ({prompt})"
+        )
     );
     eprint!("{prompt}: ");
     std::io::stderr().flush()?;
@@ -1046,13 +1353,13 @@ impl Drop for EchoOff {
 /// Общее у команд корзины и истории.
 #[derive(Args)]
 struct VaultArgs {
-    /// Ответ в JSON (для скриптов).
+    #[arg(help = trs!("Answer in JSON (for scripts)", "Ответ в JSON (для скриптов)"))]
     #[arg(long)]
     json: bool,
-    /// Файл с паролем шифрования (или переменная SELFSYNC_PASSWORD).
+    #[arg(help = trs!("File with the encryption password (or the SELFSYNC_PASSWORD variable)", "Файл с паролем шифрования (или переменная SELFSYNC_PASSWORD)"))]
     #[arg(long)]
     password_file: Option<PathBuf>,
-    /// Не запоминать ключ в .selfsync/key.
+    #[arg(help = trs!("Do not remember the key in .selfsync/key", "Не запоминать ключ в .selfsync/key"))]
     #[arg(long)]
     no_remember: bool,
 }
@@ -1083,12 +1390,12 @@ fn vault_path(dir: &std::path::Path, p: &str) -> String {
 
 fn diag_step(step: &str) -> &str {
     match step {
-        "server" => "сервер",
-        "proxy" => "прокси",
-        "version" => "версия",
-        "clock" => "часы",
-        "token" => "токен",
-        "body" => "большие запросы",
+        "server" => trs!("server", "сервер"),
+        "proxy" => trs!("proxy", "прокси"),
+        "version" => trs!("version", "версия"),
+        "clock" => trs!("clock", "часы"),
+        "token" => trs!("token", "токен"),
+        "body" => trs!("large requests", "большие запросы"),
         "longpoll" => "long-poll",
         other => other,
     }
@@ -1098,61 +1405,142 @@ fn diag_step(step: &str) -> &str {
 fn diag_text(c: &DiagCheck) -> String {
     let d = &c.detail;
     match (c.step.as_str(), c.code.as_str()) {
-        ("server", "ok") => format!("отвечает, selfsync {d}"),
-        (_, "tls") => "сертификат не принят: самоподписанный, истёк или выписан на другое \
+        ("server", "ok") => tr!("responds, selfsync {d}", "отвечает, selfsync {d}"),
+        (_, "tls") => trs!(
+            "certificate not accepted: self-signed, expired or issued for another name. This \
+         address needs a certificate from a trusted authority (Let's Encrypt)",
+            "сертификат не принят: самоподписанный, истёк или выписан на другое \
                        имя. Нужен сертификат доверенного центра (Let's Encrypt) на этот адрес"
-            .into(),
-        (_, "dns") => "имя сервера не найдено — проверьте адрес".into(),
-        (_, "refused") => "соединение отклонено — сервер не запущен или порт закрыт".into(),
-        (_, "closed") => "сервер закрыл соединение, не ответив — он временно недоступен \
+        )
+        .into(),
+        (_, "dns") => trs!(
+            "server name not found: check the address",
+            "имя сервера не найдено — проверьте адрес"
+        )
+        .into(),
+        (_, "refused") => trs!(
+            "connection refused: the server is not running or the port is closed",
+            "соединение отклонено — сервер не запущен или порт закрыт"
+        )
+        .into(),
+        (_, "closed") => trs!(
+            "the server closed the connection without answering: it is temporarily unavailable, \
+         or something in this network drops the connection; try again later",
+            "сервер закрыл соединение, не ответив — он временно недоступен \
                           или соединение обрывает что-то в этой сети; повторите позже"
-            .into(),
-        (_, "timeout") => {
-            "сервер не ответил — адрес недоступен из этой сети или блокируется".into()
-        }
-        (_, "network") => format!("сеть: {d}"),
+        )
+        .into(),
+        (_, "timeout") => trs!(
+            "the server did not answer: the address is unreachable from this network or blocked",
+            "сервер не ответил — адрес недоступен из этой сети или блокируется"
+        )
+        .into(),
+        (_, "network") => tr!("network: {d}", "сеть: {d}"),
         (_, "not_selfsync") => {
-            format!("по адресу не selfsync ({d}) — проверьте адрес и путь в прокси")
+            tr!(
+                "there is no selfsync at this address ({d}): check the address and the path in the \
+             proxy",
+                "по адресу не selfsync ({d}) — проверьте адрес и путь в прокси"
+            )
         }
-        (_, "headers_stripped") => "прокси или CDN убирает заголовок x-selfsync-proto из \
+        (_, "headers_stripped") => trs!(
+            "a proxy or CDN strips the x-selfsync-proto header from responses; without it the \
+         client cannot tell the server version",
+            "прокси или CDN убирает заголовок x-selfsync-proto из \
                                     ответов — без него клиент не узнает версию сервера"
-            .into(),
+        )
+        .into(),
         (_, "proto_major") => {
-            format!("сервер другой версии протокола ({d}) — обновите клиент или сервер")
+            tr!(
+                "the server speaks another protocol version ({d}): update the client or the server",
+                "сервер другой версии протокола ({d}) — обновите клиент или сервер"
+            )
         }
         (_, "server_old") => {
-            format!("сервер {d} старее клиента — часть возможностей недоступна, обновите его")
+            tr!(
+                "server {d} is older than the client: some features are unavailable, update it",
+                "сервер {d} старее клиента — часть возможностей недоступна, обновите его"
+            )
         }
-        ("version", "ok") => format!("совпадает ({d})"),
-        (_, "skew") => format!("часы расходятся с сервером на {d} с — проверьте время"),
-        (_, "no_date") => "сервер не сообщил время".into(),
-        ("token", "ok") => "принят".into(),
-        ("token", "read_only") => "принят, устройство только для чтения".into(),
-        (_, "unauthorized") => {
-            "не принят — устройство отозвано или токен неверный, подключитесь заново".into()
-        }
-        (_, "client_old") => "сервер требует более новый клиент — обновите selfsync-cli".into(),
-        (_, "rate_limited") => "сервер временно ограничил попытки — повторите позже".into(),
-        ("body", "ok") => "проходят".into(),
-        (_, "server_limit") => "проходят до лимита файла сервера".into(),
-        (_, "body_limit") => format!(
+        ("version", "ok") => tr!("matches ({d})", "совпадает ({d})"),
+        (_, "skew") => tr!(
+            "the clock differs from the server's by {d} s: check the time",
+            "часы расходятся с сервером на {d} с — проверьте время"
+        ),
+        (_, "no_date") => trs!(
+            "the server did not report the time",
+            "сервер не сообщил время"
+        )
+        .into(),
+        ("token", "ok") => trs!("accepted", "принят").into(),
+        ("token", "read_only") => trs!(
+            "accepted, read-only device",
+            "принят, устройство только для чтения"
+        )
+        .into(),
+        (_, "unauthorized") => trs!(
+            "not accepted: the device was revoked or the token is wrong, connect again",
+            "не принят — устройство отозвано или токен неверный, подключитесь заново"
+        )
+        .into(),
+        (_, "client_old") => trs!(
+            "the server requires a newer client: update selfsync-cli",
+            "сервер требует более новый клиент — обновите selfsync-cli"
+        )
+        .into(),
+        (_, "rate_limited") => trs!(
+            "the server has temporarily limited attempts: try again later",
+            "сервер временно ограничил попытки — повторите позже"
+        )
+        .into(),
+        ("body", "ok") => trs!("pass", "проходят").into(),
+        (_, "server_limit") => trs!(
+            "pass up to the server's file size limit",
+            "проходят до лимита файла сервера"
+        )
+        .into(),
+        (_, "body_limit") => tr!(
+            "the proxy blocks requests larger than ~1.5 MB ({d}): raise the limit (nginx: \
+             client_max_body_size 32m)",
             "прокси не пропускает запросы больше ~1,5 МБ ({d}) — поднимите лимит \
              (nginx: client_max_body_size 32m)"
         ),
-        (_, "quota") => "не проверено — место vault'а закончилось".into(),
-        ("body", "read_only") => "не проверяется на устройстве только для чтения".into(),
-        (_, "unexpected") => format!("неожиданный ответ ({d})"),
-        ("longpoll", "ok") => "работает".into(),
-        (_, "off") => "выключен (use_wait = false): изменения приходят по опросу".into(),
-        (_, "changed") => "не проверено — vault изменился во время проверки".into(),
-        (_, "no_longpoll") => "сервер отвечает сразу (CGI или прокси) — выключите use_wait \
+        (_, "quota") => trs!(
+            "not checked: the vault is out of space",
+            "не проверено — место vault'а закончилось"
+        )
+        .into(),
+        ("body", "read_only") => trs!(
+            "not checked on a read-only device",
+            "не проверяется на устройстве только для чтения"
+        )
+        .into(),
+        (_, "unexpected") => tr!("unexpected response ({d})", "неожиданный ответ ({d})"),
+        ("longpoll", "ok") => trs!("works", "работает").into(),
+        (_, "off") => trs!(
+            "off (use_wait = false): changes arrive by polling",
+            "выключен (use_wait = false): изменения приходят по опросу"
+        )
+        .into(),
+        (_, "changed") => trs!(
+            "not checked: the vault changed during the check",
+            "не проверено — vault изменился во время проверки"
+        )
+        .into(),
+        (_, "no_longpoll") => trs!(
+            "the server answers at once (CGI or a proxy): turn off use_wait in \
+         .selfsync/config.toml",
+            "сервер отвечает сразу (CGI или прокси) — выключите use_wait \
                                в .selfsync/config.toml"
-            .into(),
-        (_, "failed") => format!(
+        )
+        .into(),
+        (_, "failed") => tr!(
+            "the request was cut off ({d}): the proxy drops long requests; raise the timeout \
+             (nginx: proxy_read_timeout 60s) or turn off use_wait",
             "запрос оборвался ({d}) — прокси рвёт долгие запросы: поднимите таймаут \
              (nginx: proxy_read_timeout 60s) или выключите use_wait"
         ),
-        ("clock", "ok") | ("proxy", "ok") => "в порядке".into(),
+        ("clock", "ok") | ("proxy", "ok") => trs!("ok", "в порядке").into(),
         (_, code) => format!("{code} {d}"),
     }
 }
@@ -1162,15 +1550,20 @@ fn quota_line(q: &QuotaStatus) -> Option<String> {
     if *q == QuotaStatus::default() {
         return None;
     }
-    let mut s = format!("занято {}", fmt_bytes(q.used));
+    let mut s = tr!("used {}", "занято {}", fmt_bytes(q.used));
     if q.hard > 0 {
-        s.push_str(&format!(" из {}", fmt_bytes(q.hard)));
+        s.push_str(&tr!(" of {}", " из {}", fmt_bytes(q.hard)));
     }
     if q.soft > 0 {
-        s.push_str(&format!(", предупреждение с {}", fmt_bytes(q.soft)));
+        s.push_str(&tr!(
+            ", warning from {}",
+            ", предупреждение с {}",
+            fmt_bytes(q.soft)
+        ));
     }
     if q.held > 0 {
-        s.push_str(&format!(
+        s.push_str(&tr!(
+            "; out of space, waiting to be sent: {} (purge, purge-history)",
             "; места нет — ждут отправки: {} (purge, purge-history)",
             q.held
         ));
@@ -1179,17 +1572,23 @@ fn quota_line(q: &QuotaStatus) -> Option<String> {
 }
 
 fn fmt_bytes(n: u64) -> String {
-    const U: [&str; 5] = ["Б", "КиБ", "МиБ", "ГиБ", "ТиБ"];
+    let units = [
+        trs!("B", "Б"),
+        trs!("KiB", "КиБ"),
+        trs!("MiB", "МиБ"),
+        trs!("GiB", "ГиБ"),
+        trs!("TiB", "ТиБ"),
+    ];
     let mut v = n as f64;
     let mut i = 0;
-    while v >= 1024.0 && i < U.len() - 1 {
+    while v >= 1024.0 && i < units.len() - 1 {
         v /= 1024.0;
         i += 1;
     }
     if i == 0 {
-        format!("{n} {}", U[0])
+        format!("{n} {}", units[0])
     } else {
-        format!("{v:.1} {}", U[i])
+        format!("{v:.1} {}", units[i])
     }
 }
 
@@ -1197,19 +1596,26 @@ fn fmt_bytes(n: u64) -> String {
 fn storage_line(s: &StorageHealth) -> String {
     let mut parts = Vec::new();
     if s.damaged > 0 {
-        parts.push(format!(
+        parts.push(tr!(
+            "damaged files: {}, waiting for them from devices",
             "повреждено файлов: {}, ждём их с устройств",
             s.damaged
         ));
     }
     if s.server_problem {
-        parts.push("повреждение, которое исправит только админ (selfsync verify)".to_owned());
+        parts.push(
+            trs!(
+                "damage that only the admin can repair (selfsync verify)",
+                "повреждение, которое исправит только админ (selfsync verify)"
+            )
+            .to_owned(),
+        );
     }
     if parts.is_empty() {
-        parts.push("проблем нет".to_owned());
+        parts.push(trs!("no problems", "проблем нет").to_owned());
     }
     if s.verified_at > 0 {
-        parts.push(format!("проверено {}", fmt_time(s.verified_at)));
+        parts.push(tr!("checked {}", "проверено {}", fmt_time(s.verified_at)));
     }
     parts.join("; ")
 }
@@ -1255,7 +1661,7 @@ async fn vault_command(
             if v.json {
                 print_json(&serde_json::json!({ "error": code, "message": message }))?;
             }
-            eprintln!("ошибка: {message}");
+            eprintln!("{}", tr!("error: {message}", "ошибка: {message}"));
             Ok(ExitCode::from(1))
         }
         Some(r) => {
@@ -1280,17 +1686,22 @@ async fn warn_old_devices(dir: &std::path::Path, cfg: &Config, min: &str, what: 
         .filter(|d| selfsync_core::version::older_than(&d.client, min))
         .map(|d| {
             if d.client.is_empty() {
-                format!("«{}» (версия неизвестна)", d.name)
+                tr!("“{}” (unknown version)", "«{}» (версия неизвестна)", d.name)
             } else {
-                format!("«{}» ({})", d.name, d.client)
+                tr!("“{}” ({})", "«{}» ({})", d.name, d.client)
             }
         })
         .collect();
     if !old.is_empty() {
         eprintln!(
-            "внимание: {what} не поймут устройства старее {min}: {}. Обновите на них \
+            "{}",
+            tr!(
+                "warning: devices older than {min} will not understand {what}: {}. Update the plugin \
+             or selfsync-cli on them.",
+                "внимание: {what} не поймут устройства старее {min}: {}. Обновите на них \
              плагин или selfsync-cli.",
-            old.join(", ")
+                old.join(", ")
+            )
         );
     }
 }
@@ -1299,7 +1710,7 @@ fn read_password(file: Option<PathBuf>) -> anyhow::Result<Option<String>> {
     Ok(match file {
         Some(p) => Some(
             std::fs::read_to_string(&p)
-                .with_context(|| format!("пароль из {}", p.display()))?
+                .with_context(|| tr!("password from {}", "пароль из {}", p.display()))?
                 .trim_end_matches(['\n', '\r'])
                 .to_owned(),
         ),
@@ -1311,22 +1722,34 @@ fn outcome(o: Outcome) -> ExitCode {
     match o {
         Outcome::Synced | Outcome::Interrupted => ExitCode::SUCCESS,
         Outcome::Failed(r) => {
-            eprintln!("синк не удался: {r}");
+            eprintln!("{}", tr!("sync failed: {r}", "синк не удался: {r}"));
             ExitCode::from(1)
         }
         Outcome::NeedPassword => {
-            eprintln!("vault зашифрован: нужен пароль (--password-file или SELFSYNC_PASSWORD)");
+            eprintln!(
+                "{}",
+                tr!(
+                    "the vault is encrypted: a password is required (--password-file or \
+             SELFSYNC_PASSWORD)",
+                    "vault зашифрован: нужен пароль (--password-file или SELFSYNC_PASSWORD)"
+                )
+            );
             ExitCode::from(2)
         }
         Outcome::Blocked(r) if r == "mass_delete" => {
             eprintln!(
-                "синк остановлен: в папке не найдено много файлов, которые здесь были; \
+                "{}",
+                tr!(
+                    "sync stopped: many files that used to be in this folder are missing; the deletions \
+                 were not sent. Bring the files back or confirm: run --allow-deletes",
+                    "синк остановлен: в папке не найдено много файлов, которые здесь были; \
                  удаления не отправлены. Верните файлы или подтвердите: run --allow-deletes"
+                )
             );
             ExitCode::from(3)
         }
         Outcome::Blocked(r) => {
-            eprintln!("синк остановлен: {r}");
+            eprintln!("{}", tr!("sync stopped: {r}", "синк остановлен: {r}"));
             ExitCode::from(3)
         }
     }

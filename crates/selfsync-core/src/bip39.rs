@@ -2,6 +2,7 @@
 //! 8 бит контрольной суммы — первый байт SHA-256 энтропии). Своя реализация: крейт
 //! `bip39` тянет лишнее, а в WASM считается каждый килобайт.
 
+use crate::{tr, trs};
 use sha2::{Digest, Sha256};
 
 /// Официальный словарь BIP-39 (english.txt, SHA-256 2f5eed53…dbda), 2048 слов.
@@ -11,12 +12,13 @@ pub const WORDS: usize = 24;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PhraseError {
-    #[error("во фразе {0} слов, нужно 24")]
+    #[error("{}", tr!("the phrase has {} words, 24 are needed", "во фразе {} слов, нужно 24", .0))]
     WordCount(usize),
     /// Номер слова — с единицы, как на листке с фразой.
-    #[error("слово {index} («{word}») не из словаря BIP-39")]
+    #[error("{}", tr!("word {index} (“{word}”) is not in the BIP-39 word list", "слово {index} («{word}») не из словаря BIP-39", index = .index, word = .word))]
     UnknownWord { index: usize, word: String },
-    #[error("контрольная сумма не сходится: слова перепутаны или одно заменено похожим")]
+    #[error("{}", trs!("the checksum does not match: words are out of order or one was replaced by a similar \
+     one", "контрольная сумма не сходится: слова перепутаны или одно заменено похожим"))]
     Checksum,
 }
 

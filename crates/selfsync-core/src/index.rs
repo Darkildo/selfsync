@@ -4,6 +4,7 @@
 //! Хранится бинарным снимком (postcard) с версией формата и сохраняется после
 //! каждого файла: процесс могут убить в любой момент.
 
+use crate::{tr, trs};
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -523,11 +524,11 @@ impl From<IndexV1> for Index {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum IndexError {
-    #[error("не снимок индекса selfsync")]
+    #[error("{}", trs!("not a selfsync index snapshot", "не снимок индекса selfsync"))]
     BadMagic,
-    #[error("снимок индекса из более новой версии ({0})")]
+    #[error("{}", tr!("index snapshot from a newer version ({})", "снимок индекса из более новой версии ({})", .0))]
     TooNew(u32),
-    #[error("снимок индекса повреждён")]
+    #[error("{}", trs!("damaged index snapshot", "снимок индекса повреждён"))]
     Corrupt,
 }
 

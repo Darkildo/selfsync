@@ -5,6 +5,7 @@
 //! `Uint8Array`. Числа — `number`: все счётчики и размеры заведомо меньше 2^53.
 
 use selfsync_core::engine::{Engine, EngineConfig, Event};
+use selfsync_core::trs;
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
@@ -19,6 +20,12 @@ fn to_js<T: Serialize>(v: &T) -> Result<JsValue, JsError> {
 
 fn from_js<T: serde::de::DeserializeOwned>(v: JsValue, what: &str) -> Result<T, JsError> {
     serde_wasm_bindgen::from_value(v).map_err(|e| JsError::new(&format!("{what}: {e}")))
+}
+
+/// Язык сообщений ядра (журнал, ошибки): код языка плагина. Русский или английский.
+#[wasm_bindgen(js_name = setLanguage)]
+pub fn set_language(code: &str) {
+    selfsync_core::lang::set(code);
 }
 
 #[wasm_bindgen]
@@ -137,7 +144,8 @@ pub fn client_older_than(client: &str, min: &str) -> bool {
 #[wasm_bindgen(js_name = qrModules)]
 pub fn qr_modules(text: &str) -> Result<Vec<u8>, JsError> {
     let code = qrcode::QrCode::new(text.as_bytes()).map_err(|e| JsError::new(&e.to_string()))?;
-    let width = u8::try_from(code.width()).map_err(|_| JsError::new("QR-код слишком большой"))?;
+    let width = u8::try_from(code.width())
+        .map_err(|_| JsError::new(trs!("the QR code is too large", "QR-код слишком большой")))?;
     let mut out = Vec::with_capacity(1 + code.width() * code.width());
     out.push(width);
     out.extend(
@@ -171,9 +179,12 @@ pub fn argon2id(
 /// 32 байта энтропии → 24 слова BIP39 (как фраза восстановления vault'а).
 #[wasm_bindgen(js_name = phraseEncode)]
 pub fn phrase_encode(entropy: &[u8]) -> Result<Vec<String>, JsError> {
-    let e: &[u8; 32] = entropy
-        .try_into()
-        .map_err(|_| JsError::new("нужно ровно 32 байта"))?;
+    let e: &[u8; 32] = entropy.try_into().map_err(|_| {
+        JsError::new(trs!(
+            "exactly 32 bytes are required",
+            "нужно ровно 32 байта"
+        ))
+    })?;
     Ok(selfsync_core::bip39::encode(e))
 }
 
@@ -214,9 +225,12 @@ fn js_err(e: selfsync_core::crypto::CryptoError) -> JsError {
 }
 
 fn ephemeral(secret: &[u8]) -> Result<selfsync_core::handoff::Ephemeral, JsError> {
-    let b: &[u8; 32] = secret
-        .try_into()
-        .map_err(|_| JsError::new("секрет пары — 32 байта"))?;
+    let b: &[u8; 32] = secret.try_into().map_err(|_| {
+        JsError::new(trs!(
+            "the pairing secret must be 32 bytes",
+            "секрет пары — 32 байта"
+        ))
+    })?;
     selfsync_core::handoff::Ephemeral::from_secret(b).map_err(js_err)
 }
 

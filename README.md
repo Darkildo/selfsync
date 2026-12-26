@@ -166,6 +166,7 @@ Environment variables (or TOML via `--config`; variables take precedence):
 | `SELFSYNC_MAX_BLOB_SIZE` | 512 MiB | largest file |
 | `SELFSYNC_MAX_BODY_SIZE` | 16 MiB | request body (metadata, upload chunk); keep in line with the proxy |
 | `SELFSYNC_LOG` | `info` | log level (file names never reach the log) |
+| `SELFSYNC_LANG` | locale | language of command output, logs and error messages: `en` or `ru`. By default from `LC_ALL`, `LC_MESSAGES` or `LANG`; anything but Russian means English. Environment only, also works for `selfsync-cli` and `install.sh` |
 | `SELFSYNC_TRUSTED_PROXY` | `0` | `1`: take the client address from `X-Forwarded-For` (rightmost entry) |
 | `SELFSYNC_METRICS_TOKEN` | - | enables `GET /metrics` behind this bearer token (16 characters or more) |
 | `SELFSYNC_SQLITE_SYNCHRONOUS` | `full` | `full`: an answer to a sync request means the change is on disk; `normal`: faster on slow disks, but a power loss or OS crash can drop the last acknowledged changes |

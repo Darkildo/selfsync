@@ -1,5 +1,6 @@
 // HTTP: в Obsidian — только requestUrl (fetch на десктопе упирается в CORS).
 
+import { tr } from "../i18n.ts";
 import type { HttpBackend, HttpResponse } from "./backend.ts";
 
 type RequestUrl = (p: {
@@ -35,7 +36,7 @@ export class ObsidianHttp implements HttpBackend {
     const req = this.requestUrl({ url, method, headers: rec, body: body(data), contentType: ct, throw: false });
     let timer: number | undefined;
     const timeout = new Promise<never>((_, reject) => {
-      timer = window.setTimeout(() => reject(new Error(`таймаут ${timeoutMs} мс`)), timeoutMs);
+      timer = window.setTimeout(() => reject(new Error(tr(`timed out after ${timeoutMs} ms`, `таймаут ${timeoutMs} мс`))), timeoutMs);
     });
     try {
       const r = await Promise.race([req, timeout]);

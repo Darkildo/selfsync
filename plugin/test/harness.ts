@@ -17,11 +17,14 @@ import type { EngineConfig, Notice, SyncStatus } from "../src/types.ts";
 // Код плагина ставит таймеры через window (как требует Obsidian для всплывающих окон).
 (globalThis as Record<string, unknown>).window ??= globalThis;
 
+// Вывод сервера разбирается по-английски, какой бы ни была локаль машины.
+process.env.SELFSYNC_LANG = "en";
+
 const ROOT = new URL("../..", import.meta.url).pathname;
 export const SERVER_BIN = process.env.SELFSYNC_BIN ?? join(ROOT, "target/debug/selfsync");
 
 let wasmLoaded = false;
-async function loadWasm(): Promise<void> {
+export async function loadWasm(): Promise<void> {
   if (wasmLoaded) return;
   initWasm(await fsp.readFile(join(ROOT, "plugin/pkg/selfsync_wasm_bg.wasm")));
   wasmLoaded = true;

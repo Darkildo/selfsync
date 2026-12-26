@@ -7,6 +7,7 @@
 //! сохранении и удалении блоба, `verify` пересчитывает его по диску (между записью
 //! файла и счётчика процесс мог упасть).
 
+use selfsync_core::{tr, trs};
 use std::sync::Arc;
 
 use http::StatusCode;
@@ -37,7 +38,7 @@ pub struct Own {
 
 /// Лимит устройств vault'а исчерпан.
 #[derive(Debug, thiserror::Error)]
-#[error("в vault'е уже {0} устройств — это его лимит; отзовите ненужное")]
+#[error("{}", tr!("the vault already has {} devices, which is its limit; revoke one you do not need", "в vault'е уже {} устройств — это его лимит; отзовите ненужное", .0))]
 pub struct DeviceLimit(pub u32);
 
 fn get(c: &Connection, key: &str) -> rusqlite::Result<Option<u64>> {
@@ -187,7 +188,10 @@ pub async fn check_new_blob(st: &AppState, v: &Arc<Vault>, h: Hash, size: u64) -
     }
     let max_file = max_file(&l, &st.config);
     if size > max_file {
-        return Err(ApiError::too_large("файл больше лимита vault'а"));
+        return Err(ApiError::too_large(trs!(
+            "the file exceeds the vault's limit",
+            "файл больше лимита vault'а"
+        )));
     }
     let mut room = u64::MAX;
     if l.hard > 0 {
@@ -201,7 +205,10 @@ pub async fn check_new_blob(st: &AppState, v: &Arc<Vault>, h: Hash, size: u64) -
         let st = st.clone();
         let total = tokio::task::spawn_blocking(move || server_usage(&st)).await??;
         if total.saturating_add(size) > server_hard || total >= server_hard {
-            return Err(exceeded("место на сервере закончилось"));
+            return Err(exceeded(trs!(
+                "the server is out of space",
+                "место на сервере закончилось"
+            )));
         }
         room = room.min(server_hard - total);
     }
@@ -212,7 +219,10 @@ pub async fn check_new_blob(st: &AppState, v: &Arc<Vault>, h: Hash, size: u64) -
 }
 
 pub fn vault_full() -> ApiError {
-    exceeded("место vault'а закончилось")
+    exceeded(trs!(
+        "the vault is out of space",
+        "место vault'а закончилось"
+    ))
 }
 
 /// Лимит устройств vault'а (для `add_device`).

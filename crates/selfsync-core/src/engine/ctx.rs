@@ -2,6 +2,7 @@
 //!
 //! Правило: заимствование `RefCell` никогда не держится через `.await`.
 
+use crate::{tr, trs};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -20,9 +21,9 @@ use crate::path::VaultPath;
 /// Ошибка цикла синка.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SyncError {
-    #[error("сеть: {0}")]
+    #[error("{}", tr!("network: {}", "сеть: {}", .0))]
     Network(String),
-    #[error("ошибка сервера {status}: {code}")]
+    #[error("{}", tr!("server error {status}: {code}", "ошибка сервера {status}: {code}", status = .status, code = .code))]
     Server { status: u16, code: String },
     #[error("HTTP {status}: {code} {message}")]
     Http {
@@ -30,34 +31,34 @@ pub enum SyncError {
         code: String,
         message: String,
     },
-    #[error("токен не принят")]
+    #[error("{}", trs!("token not accepted", "токен не принят"))]
     Unauthorized,
-    #[error("устройство подключено только для чтения")]
+    #[error("{}", trs!("the device is connected as read-only", "устройство подключено только для чтения"))]
     ReadOnly,
-    #[error("слишком много неудачных попыток, повтор через {retry_after_s} с")]
+    #[error("{}", tr!("too many failed attempts, retrying in {retry_after_s} s", "слишком много неудачных попыток, повтор через {retry_after_s} с", retry_after_s = .retry_after_s))]
     RateLimited { retry_after_s: u64 },
-    #[error("протокол не поддерживается сервером")]
+    #[error("{}", trs!("the server does not support this protocol", "протокол не поддерживается сервером"))]
     ProtoUnsupported(u32),
     /// Сервер старее клиента и не умеет нужного (текст — что именно и что делать).
     #[error("{0}")]
     ServerOutdated(String),
-    #[error("ответ сервера не разбирается: {0}")]
+    #[error("{}", tr!("cannot parse the server's response: {}", "ответ сервера не разбирается: {}", .0))]
     Protocol(String),
-    #[error("ввод-вывод: {0}")]
+    #[error("{}", tr!("I/O: {}", "ввод-вывод: {}", .0))]
     Io(String),
-    #[error("синк приостановлен: {0}")]
+    #[error("{}", tr!("sync paused: {}", "синк приостановлен: {}", .0))]
     Paused(String),
-    #[error("синк остановлен: {0}")]
+    #[error("{}", tr!("sync stopped: {}", "синк остановлен: {}", .0))]
     Blocked(String),
-    #[error("блоб не найден на сервере")]
+    #[error("{}", trs!("blob not found on the server", "блоб не найден на сервере"))]
     BlobGone,
     /// Место vault'а (или сервера) закончилось: новый блоб не принят.
-    #[error("место на сервере закончилось: {0}")]
+    #[error("{}", tr!("the server is out of space: {}", "место на сервере закончилось: {}", .0))]
     QuotaExceeded(String),
-    #[error("данные повреждены: {0}")]
+    #[error("{}", tr!("damaged data: {}", "данные повреждены: {}", .0))]
     Corrupt(String),
     /// Режим vault'а сменился посреди цикла — начать цикл заново.
-    #[error("перезапуск цикла")]
+    #[error("{}", trs!("cycle restart", "перезапуск цикла"))]
     Restart,
 }
 
@@ -622,7 +623,10 @@ impl Ctx {
         if self.with_mut(|s| s.notified.insert(format!("name:{bad}"))) {
             self.log(
                 LogLevel::Warn,
-                format!("{bad}: имя недопустимо на этом устройстве — файл здесь не создаётся"),
+                tr!(
+                    "{bad}: the name is not allowed on this device, the file is not created here",
+                    "{bad}: имя недопустимо на этом устройстве — файл здесь не создаётся"
+                ),
             );
             self.notify(Notice::UnsupportedName { path: bad });
         }
@@ -667,7 +671,8 @@ impl Ctx {
                 Ok((status, headers, body))
             }
             IoResult::Failed { message } => Err(SyncError::Network(message)),
-            other => Err(SyncError::Io(format!(
+            other => Err(SyncError::Io(tr!(
+                "unexpected result of an HTTP request: {other:?}",
                 "неожиданный ответ на HTTP: {other:?}"
             ))),
         }
@@ -692,7 +697,7 @@ impl Ctx {
                 let forgot = self.with_mut(|s| s.link_found(&key));
                 self.log(
                     LogLevel::Info,
-                    format!("{key}: символическая ссылка на пути — не синхронизируется, забыто {forgot:?}"),
+                    tr!("{key}: symbolic link on the path, not synced, forgotten: {forgot:?}", "{key}: символическая ссылка на пути — не синхронизируется, забыто {forgot:?}"),
                 );
                 Err(SyncError::Restart)
             }
@@ -763,7 +768,10 @@ impl Ctx {
             Err(e) => {
                 self.log(
                     LogLevel::Warn,
-                    format!("{path}: вытесненная версия осталась в {aside}: {e}"),
+                    tr!(
+                        "{path}: the displaced version was left in {aside}: {e}",
+                        "{path}: вытесненная версия осталась в {aside}: {e}"
+                    ),
                 );
                 self.with_mut(|s| s.need_full_scan = true);
                 return;
@@ -779,7 +787,10 @@ impl Ctx {
             r => {
                 self.log(
                     LogLevel::Warn,
-                    format!("{path}: вытесненная версия осталась в {aside}: {r:?}"),
+                    tr!(
+                        "{path}: the displaced version was left in {aside}: {r:?}",
+                        "{path}: вытесненная версия осталась в {aside}: {r:?}"
+                    ),
                 );
                 self.with_mut(|s| s.need_full_scan = true);
             }
@@ -817,12 +828,22 @@ impl Ctx {
             if let Err(e) = self.trash(path, expect).await {
                 self.log(
                     LogLevel::Warn,
-                    format!("{path}: не удалось убрать обрезанный файл: {e}"),
+                    tr!(
+                        "{path}: could not remove the truncated file: {e}",
+                        "{path}: не удалось убрать обрезанный файл: {e}"
+                    ),
                 );
             }
         }
-        let message = format!("{path}: записано {} байт из {size}", meta.size);
-        self.log(LogLevel::Error, format!("неполная запись {message}"));
+        let message = tr!(
+            "{path}: {} of {size} bytes written",
+            "{path}: записано {} байт из {size}",
+            meta.size
+        );
+        self.log(
+            LogLevel::Error,
+            tr!("incomplete write {message}", "неполная запись {message}"),
+        );
         Err(SyncError::Io(format!("write: {message}")))
     }
 
@@ -1228,6 +1249,9 @@ impl Ctx {
 fn io_err(op: &str, r: IoResult) -> SyncError {
     match r {
         IoResult::Failed { message } => SyncError::Io(format!("{op}: {message}")),
-        other => SyncError::Io(format!("{op}: неожиданный ответ {other:?}")),
+        other => SyncError::Io(tr!(
+            "{op}: unexpected result {other:?}",
+            "{op}: неожиданный ответ {other:?}"
+        )),
     }
 }

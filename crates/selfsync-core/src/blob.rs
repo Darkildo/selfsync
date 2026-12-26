@@ -20,6 +20,7 @@
 //! содержимое такого блоба — это файл после 17 байт заголовка, его можно достать из
 //! резервной копии без инструментов.
 
+use crate::{tr, trs};
 use aes_gcm_siv::aead::{Aead, Payload};
 
 use crate::crypto::VaultKeys;
@@ -42,21 +43,21 @@ const COMPRESS_MIN: u64 = 512;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BlobError {
-    #[error("не блоб selfsync")]
+    #[error("{}", trs!("not a selfsync blob", "не блоб selfsync"))]
     BadMagic,
-    #[error("неподдерживаемая версия формата блоба: {0}")]
+    #[error("{}", tr!("unsupported blob format version: {}", "неподдерживаемая версия формата блоба: {}", .0))]
     UnsupportedVersion(u8),
-    #[error("неизвестные флаги блоба")]
+    #[error("{}", trs!("unknown blob flags", "неизвестные флаги блоба"))]
     BadFlags,
-    #[error("блоб обрезан или длина не сходится")]
+    #[error("{}", trs!("the blob is truncated or its length does not match", "блоб обрезан или длина не сходится"))]
     Truncated,
-    #[error("блоб зашифрован, а ключа нет")]
+    #[error("{}", trs!("the blob is encrypted and there is no key", "блоб зашифрован, а ключа нет"))]
     NeedKey,
-    #[error("ошибка расшифровки: данные повреждены или подменены")]
+    #[error("{}", trs!("decryption failed: the data is damaged or was tampered with", "ошибка расшифровки: данные повреждены или подменены"))]
     Decrypt,
-    #[error("ошибка распаковки")]
+    #[error("{}", trs!("decompression failed", "ошибка распаковки"))]
     Decompress,
-    #[error("неверный индекс чанка")]
+    #[error("{}", trs!("wrong chunk index", "неверный индекс чанка"))]
     BadChunk,
 }
 

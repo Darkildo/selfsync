@@ -8,6 +8,7 @@ mod joinpage;
 mod meta;
 mod metrics;
 
+use selfsync_core::{tr, trs};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
@@ -111,7 +112,10 @@ pub fn check_proto(headers: &HeaderMap) -> ApiResult<u32> {
     let Some(v) = headers.get(HEADER_PROTO) else {
         return Err(ApiError::bad_request(
             "proto_header_missing",
-            "нужен заголовок X-Selfsync-Proto",
+            trs!(
+                "the X-Selfsync-Proto header is required",
+                "нужен заголовок X-Selfsync-Proto"
+            ),
         ));
     };
     match v.to_str().ok().and_then(parse_proto) {
@@ -119,7 +123,10 @@ pub fn check_proto(headers: &HeaderMap) -> ApiResult<u32> {
         _ => Err(ApiError::new(
             StatusCode::UPGRADE_REQUIRED,
             "proto_unsupported",
-            format!("сервер поддерживает протокол версии {PROTO_VERSION}"),
+            tr!(
+                "the server supports protocol version {PROTO_VERSION}",
+                "сервер поддерживает протокол версии {PROTO_VERSION}"
+            ),
         )),
     }
 }
@@ -132,7 +139,8 @@ pub fn client_outdated_for_read_only(minor: u32) -> Option<ApiError> {
         ApiError::new(
             StatusCode::UPGRADE_REQUIRED,
             "client_outdated",
-            "устройство подключено только для чтения: нужен плагин или selfsync-cli 0.2.1 или новее",
+            trs!("the device is connected as read-only: it needs the plugin or selfsync-cli 0.2.1 or \
+             later", "устройство подключено только для чтения: нужен плагин или selfsync-cli 0.2.1 или новее"),
         )
     })
 }
@@ -214,7 +222,10 @@ async fn auth(State(st): State<AppState>, mut req: Request, next: Next) -> Respo
         let mut resp = ApiError::new(
             StatusCode::FORBIDDEN,
             "read_only",
-            "устройство подключено только для чтения",
+            trs!(
+                "the device is connected as read-only",
+                "устройство подключено только для чтения"
+            ),
         )
         .into_response();
         resp.extensions_mut().insert(DeviceTag(dev.id));
@@ -231,7 +242,8 @@ async fn auth(State(st): State<AppState>, mut req: Request, next: Next) -> Respo
                 let mut resp = ApiError::new(
                     StatusCode::UPGRADE_REQUIRED,
                     "client_outdated",
-                    "ключ шифрования vault'а сменён: нужен плагин или selfsync-cli 0.3.0 или новее",
+                    trs!("the vault's encryption key was changed: the plugin or selfsync-cli 0.3.0 or later is \
+                     needed", "ключ шифрования vault'а сменён: нужен плагин или selfsync-cli 0.3.0 или новее"),
                 )
                 .into_response();
                 resp.extensions_mut().insert(DeviceTag(dev.id));
@@ -334,7 +346,7 @@ async fn access(State(st): State<AppState>, req: Request, next: Next) -> Respons
             .server_db(move |c| Ok(crate::db::server::bump_counter(c, e)?))
             .await
     {
-        tracing::warn!(error = %err.message, "счётчик событий не записан");
+        tracing::warn!(error = %err.message, "{}", tr!("event counter not written", "счётчик событий не записан"));
     }
     if !st.first_request_done.swap(true, Ordering::SeqCst) {
         crate::sweep::spawn_after_first_request(&st);
@@ -355,14 +367,26 @@ where
     async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
         let bytes = Bytes::from_request(req, state).await.map_err(|e| {
             if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
-                ApiError::too_large("тело запроса больше лимита")
+                ApiError::too_large(trs!(
+                    "the request body exceeds the limit",
+                    "тело запроса больше лимита"
+                ))
             } else {
-                ApiError::bad_request("bad_body", "не удалось прочитать тело")
+                ApiError::bad_request(
+                    "bad_body",
+                    trs!("cannot read the body", "не удалось прочитать тело"),
+                )
             }
         })?;
-        T::decode(bytes)
-            .map(Proto)
-            .map_err(|_| ApiError::bad_request("bad_protobuf", "тело не разбирается как protobuf"))
+        T::decode(bytes).map(Proto).map_err(|_| {
+            ApiError::bad_request(
+                "bad_protobuf",
+                trs!(
+                    "cannot parse the body as protobuf",
+                    "тело не разбирается как protobuf"
+                ),
+            )
+        })
     }
 }
 

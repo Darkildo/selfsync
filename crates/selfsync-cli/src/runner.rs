@@ -2,6 +2,7 @@
 //! Ctrl-C) → ядро → действия → исполнитель. Ядро не `Send` и живёт в этой задаче,
 //! ввод-вывод выполняется отдельными задачами tokio.
 
+use selfsync_core::tr;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -57,7 +58,10 @@ fn reason_text(s: &SyncStatus) -> String {
     match s.reason.as_deref() {
         Some("rate_limited") => {
             let secs = ((s.retry_at - now_ms()).max(0) + 999) / 1000;
-            format!("сервер ограничил попытки, следующая через {secs} с")
+            tr!(
+                "the server limits attempts, next one in {secs} s",
+                "сервер ограничил попытки, следующая через {secs} с"
+            )
         }
         Some(r) => r.to_owned(),
         None => String::new(),
@@ -149,14 +153,27 @@ impl Loop {
                     && m < selfsync_core::proto::PROTO_MINOR
                 {
                     tracing::warn!(
-                        "сервер старее клиента (протокол {}.{m}, у клиента {}): часть \
+                        "{}",
+                        tr!(
+                            "the server is older than the client (protocol {}.{m}, the client has {}): some \
+                         features are unavailable, update the server",
+                            "сервер старее клиента (протокол {}.{m}, у клиента {}): часть \
                          возможностей недоступна, обновите сервер",
-                        selfsync_core::proto::PROTO_VERSION,
-                        selfsync_core::proto::proto_header()
+                            selfsync_core::proto::PROTO_VERSION,
+                            selfsync_core::proto::proto_header()
+                        )
                     );
                 }
                 if status.state != self.status.state || status.retry_at != self.status.retry_at {
-                    tracing::info!("состояние: {:?} ({})", status.state, reason_text(&status));
+                    tracing::info!(
+                        "{}",
+                        tr!(
+                            "state: {:?} ({})",
+                            "состояние: {:?} ({})",
+                            status.state,
+                            reason_text(&status)
+                        )
+                    );
                 }
                 self.status = status;
             }
@@ -181,7 +198,7 @@ impl Loop {
             },
             Action::RememberKey { key } => {
                 if let Err(e) = write_private(&self.key_path, &key) {
-                    tracing::warn!("ключ не сохранён: {e}");
+                    tracing::warn!("{}", tr!("key not saved: {e}", "ключ не сохранён: {e}"));
                 }
             }
             Action::ForgetKey => {
@@ -218,8 +235,13 @@ impl Loop {
 /// — в stderr. Больше нигде она не появляется.
 pub fn print_phrase(words: &selfsync_core::engine::Phrase) {
     eprintln!(
-        "Фраза восстановления (показывается один раз; запишите её и храните отдельно от \
+        "{}",
+        tr!(
+            "Recovery phrase (shown once; write it down and keep it apart from the password: it \
+         unlocks the vault just like the password does):",
+            "Фраза восстановления (показывается один раз; запишите её и храните отдельно от \
          пароля — она раскрывает vault так же, как пароль):"
+        )
     );
     for (i, w) in words.0.iter().enumerate() {
         println!("{:2}. {w}", i + 1);
@@ -246,7 +268,7 @@ pub async fn folder_command(dir: &Path, cfg: &Config, cmd: UiCommand) -> anyhow:
         }
         match tokio::time::timeout(Duration::from_secs(300), rx.recv()).await {
             Ok(Some(ev)) => lp.feed(ev),
-            _ => anyhow::bail!("сервер не ответил"),
+            _ => anyhow::bail!("{}", tr!("the server did not answer", "сервер не ответил")),
         }
     }
 }
@@ -268,32 +290,80 @@ pub struct ServerState {
 fn notify_user(n: &Notice) {
     match n {
         // Фраза уже напечатана в stdout; в журнал — только факт.
-        Notice::RecoveryPhrase { .. } => tracing::info!("создана фраза восстановления"),
+        Notice::RecoveryPhrase { .. } => tracing::info!(
+            "{}",
+            tr!("recovery phrase created", "создана фраза восстановления")
+        ),
         Notice::Synced { pulled, pushed } => {
-            tracing::info!("синк: пришло {}, отправлено {}", pulled.len(), pushed.len())
+            tracing::info!(
+                "{}",
+                tr!(
+                    "sync: pulled {}, pushed {}",
+                    "синк: пришло {}, отправлено {}",
+                    pulled.len(),
+                    pushed.len()
+                )
+            )
         }
         Notice::ReadOnly { pending } => tracing::warn!(
-            "устройство только для чтения: локальные правки ({pending}) на сервер не отправляются"
+            "{}",
+            tr!(
+                "read-only device: local edits ({pending}) are not sent to the server",
+                "устройство только для чтения: локальные правки ({pending}) на сервер не отправляются"
+            )
         ),
         Notice::Conflict { path, copy, .. } => {
-            tracing::warn!("конфликт: {path} — локальная версия сохранена как {copy}")
+            tracing::warn!(
+                "{}",
+                tr!(
+                    "conflict: {path}: the local version was saved as {copy}",
+                    "конфликт: {path} — локальная версия сохранена как {copy}"
+                )
+            )
         }
         Notice::LocalCopySaved { path, copy } => {
-            tracing::warn!("{path} отличался от серверного: локальная версия сохранена как {copy}")
+            tracing::warn!(
+                "{}",
+                tr!(
+                    "{path} differed from the server's version: the local one was saved as {copy}",
+                    "{path} отличался от серверного: локальная версия сохранена как {copy}"
+                )
+            )
         }
         Notice::Error { message, .. } => tracing::error!("{message}"),
         Notice::UnsupportedName { path } => {
-            tracing::warn!("{path}: имя недопустимо на этой системе — сюда не синхронизируется")
+            tracing::warn!(
+                "{}",
+                tr!(
+                    "{path}: the name is not allowed on this system, not synced here",
+                    "{path}: имя недопустимо на этой системе — сюда не синхронизируется"
+                )
+            )
         }
         Notice::NonPortableName { path } => {
-            tracing::warn!("{path}: имя недопустимо на Windows и Android — туда файл не попадёт")
+            tracing::warn!(
+                "{}",
+                tr!(
+                    "{path}: the name is not allowed on Windows and Android, the file will not reach them",
+                    "{path}: имя недопустимо на Windows и Android — туда файл не попадёт"
+                )
+            )
         }
         Notice::QuotaFull { held } => tracing::warn!(
-            "место vault'а на сервере закончилось: файлов ждут отправки — {held}; освободите \
+            "{}",
+            tr!(
+                "the vault is out of space on the server: files waiting to be sent: {held}; free some \
+             space (selfsync-cli purge, purge-history) or ask the admin to raise the quota",
+                "место vault'а на сервере закончилось: файлов ждут отправки — {held}; освободите \
              место (selfsync-cli purge, purge-history) или попросите админа поднять квоту"
+            )
         ),
         Notice::QuotaSoft { used, soft } => tracing::warn!(
-            "на сервере занято {used} байт — больше порога предупреждения ({soft} байт)"
+            "{}",
+            tr!(
+                "{used} bytes used on the server, above the warning threshold ({soft} bytes)",
+                "на сервере занято {used} байт — больше порога предупреждения ({soft} байт)"
+            )
         ),
         Notice::StorageDamaged {
             damaged,
@@ -301,29 +371,58 @@ fn notify_user(n: &Notice) {
         } => {
             if *damaged > 0 {
                 tracing::warn!(
-                    "на сервере повреждено файлов: {damaged}; устройства с целыми копиями \
+                    "{}",
+                    tr!(
+                        "damaged files on the server: {damaged}; devices with intact copies will restore them \
+                     when they sync",
+                        "на сервере повреждено файлов: {damaged}; устройства с целыми копиями \
                      восстановят их при синке"
+                    )
                 );
             }
             if *server_problem {
                 tracing::error!(
-                    "проверка нашла на сервере повреждение, которое исправит только админ \
+                    "{}",
+                    tr!(
+                        "the check found damage on the server that only the admin can repair (the vault \
+                     database or the key record): selfsync verify",
+                        "проверка нашла на сервере повреждение, которое исправит только админ \
                      (база vault'а или запись ключа): selfsync verify"
+                    )
                 );
             }
         }
         Notice::MigrationProgress { done, total } => {
-            tracing::info!("шифрование vault'а: {done}/{total}")
+            tracing::info!(
+                "{}",
+                tr!(
+                    "vault encryption: {done}/{total}",
+                    "шифрование vault'а: {done}/{total}"
+                )
+            )
         }
         Notice::MassDelete { count, total } => tracing::error!(
-            "в папке не найдено {count} из {total} файлов: синк остановлен, удаления на сервер \
+            "{}",
+            tr!(
+                "{count} of {total} files are missing from the folder: sync stopped, the deletions \
+             were not sent to the server. If the files disappeared because of a failure \
+             (permissions, a disk that is not mounted), bring them back; if you deleted them on \
+             purpose, run selfsync-cli run --allow-deletes",
+                "в папке не найдено {count} из {total} файлов: синк остановлен, удаления на сервер \
              не отправлены. Если файлы пропали из-за сбоя (права, не подключён диск) — верните \
              их; если удалены намеренно — selfsync-cli run --allow-deletes"
+            )
         ),
         Notice::RemoteMassDelete { count, total } => tracing::error!(
-            "сервер велел удалить {count} из {total} файлов этой папки: синк остановлен, ничего \
+            "{}",
+            tr!(
+                "the server asked to delete {count} of {total} files in this folder: sync stopped, \
+             nothing was deleted. If you did not expect this, check the server; if the files were \
+             deleted on purpose on another device, run selfsync-cli run --allow-deletes",
+                "сервер велел удалить {count} из {total} файлов этой папки: синк остановлен, ничего \
              не удалено. Если это не ожидалось — проверьте сервер; если файлы удалены \
              намеренно на другом устройстве — selfsync-cli run --allow-deletes"
+            )
         ),
         // Победитель выбран по mtime, то есть по часам устройств.
         Notice::SettingsOverwritten {
@@ -332,32 +431,57 @@ fn notify_user(n: &Notice) {
         } => {
             if !kept_local.is_empty() {
                 tracing::warn!(
-                    "настройки изменены и здесь, и на другом устройстве — оставлена своя \
+                    "{}",
+                    tr!(
+                        "settings changed both here and on another device: this device's (later) version was \
+                     kept, the other one is in the version history on the server: {}",
+                        "настройки изменены и здесь, и на другом устройстве — оставлена своя \
                      (более поздняя) версия, другая в истории версий на сервере: {}",
-                    kept_local.join(", ")
+                        kept_local.join(", ")
+                    )
                 );
             }
             if !kept_remote.is_empty() {
                 tracing::warn!(
-                    "настройки изменены и здесь, и на другом устройстве — оставлена версия с \
+                    "{}",
+                    tr!(
+                        "settings changed both here and on another device: the server's (later) version was \
+                     kept, this device's one is in the trash: {}",
+                        "настройки изменены и здесь, и на другом устройстве — оставлена версия с \
                      сервера (более поздняя), своя в корзине: {}",
-                    kept_remote.join(", ")
+                        kept_remote.join(", ")
+                    )
                 );
             }
         }
         Notice::Tampered { paths } if paths.is_empty() => tracing::error!(
-            "сервер подменил запись ключа шифрования, чтобы отключить подписи записей: \
+            "{}",
+            tr!(
+                "the server replaced the encryption key record to turn off entry signatures: sync \
+             stopped. The server is faulty or compromised",
+                "сервер подменил запись ключа шифрования, чтобы отключить подписи записей: \
              синк остановлен. Сервер неисправен или взломан"
+            )
         ),
         Notice::Tampered { paths } => tracing::error!(
-            "сервер отдал подменённые записи — они не применены, здесь остались свои \
+            "{}",
+            tr!(
+                "the server returned forged entries; they were not applied and this device kept its \
+             versions: {}. The server is faulty or compromised",
+                "сервер отдал подменённые записи — они не применены, здесь остались свои \
              версии: {}. Сервер неисправен или взломан",
-            paths.join(", ")
+                paths.join(", ")
+            )
         ),
         Notice::LinksSkipped { paths } => tracing::warn!(
-            "символические ссылки не синхронизируются (под ними ничего не скачивается и не \
+            "{}",
+            tr!(
+                "symbolic links are not synced (nothing under them is downloaded or deleted, and \
+             their contents are not sent to the server): {}",
+                "символические ссылки не синхронизируются (под ними ничего не скачивается и не \
              удаляется, их содержимое не уходит на сервер): {}",
-            paths.join(", ")
+                paths.join(", ")
+            )
         ),
         other => tracing::info!("{other:?}"),
     }
@@ -530,10 +654,12 @@ async fn run_loop(
         });
     }
     if opts.enable_encryption {
-        let password = opts
-            .password
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("для шифрования нужен пароль"))?;
+        let password = opts.password.clone().ok_or_else(|| {
+            anyhow::anyhow!(
+                "{}",
+                tr!("encryption needs a password", "для шифрования нужен пароль")
+            )
+        })?;
         lp.feed(Event::EnableEncryption {
             password,
             remember: opts.remember_key,
@@ -603,7 +729,7 @@ async fn run_loop(
                             };
                             let failed = matches!(result, Some(UiResult::Error { .. }) | None);
                             if changes && !failed {
-                                tracing::info!("синхронизация…");
+                                tracing::info!("{}", tr!("syncing…", "синхронизация…"));
                                 lp.feed(Event::SyncNow);
                                 stage = Some(Stage::Syncing);
                                 continue 'check;
@@ -613,9 +739,13 @@ async fn run_loop(
                     }
                     if s.read_only && s.pending > 0 {
                         eprintln!(
-                            "предупреждение: устройство только для чтения — локальных правок, \
+                            "{}",
+                            tr!(
+                                "warning: read-only device, local edits that will not be sent to the server: {}",
+                                "предупреждение: устройство только для чтения — локальных правок, \
                          которые не уйдут на сервер: {}",
-                            s.pending
+                                s.pending
+                            )
                         );
                     }
                     return Ok(end(&mut lp, Outcome::Synced, result));
@@ -705,7 +835,7 @@ impl Session {
         while !self.lp.settled() {
             match tokio::time::timeout(Duration::from_secs(120), self.rx.recv()).await {
                 Ok(Some(ev)) => self.lp.feed(ev),
-                _ => anyhow::bail!("сервер не ответил"),
+                _ => anyhow::bail!("{}", tr!("the server did not answer", "сервер не ответил")),
             }
         }
         Ok(())
@@ -721,7 +851,7 @@ impl Session {
             }
             match tokio::time::timeout(Duration::from_secs(120), self.rx.recv()).await {
                 Ok(Some(ev)) => self.lp.feed(ev),
-                _ => anyhow::bail!("сервер не ответил"),
+                _ => anyhow::bail!("{}", tr!("the server did not answer", "сервер не ответил")),
             }
         }
     }

@@ -10,6 +10,7 @@ use http::{HeaderMap, HeaderValue, StatusCode, header};
 use prost::Message;
 use selfsync_core::hash::Hash;
 use selfsync_core::path::{canonical_encode, validate_proto_path};
+use selfsync_core::{tr, trs};
 use selfsync_proto::v1 as pb;
 use serde::Deserialize;
 
@@ -40,8 +41,8 @@ fn log_purge(a: &AuthCtx, kind: &str, n: u64, q: Option<&vault::Quarantine>) {
             kind,
             n,
             quarantine = q.is_some(),
-            "окончательное удаление"
-        );
+            "{}", tr!("erased for good", "окончательное удаление"
+        ));
     }
 }
 
@@ -54,9 +55,18 @@ pub struct HistoryQuery {
 fn decode_path_param(s: &str) -> ApiResult<pb::Path> {
     let bytes = URL_SAFE_NO_PAD
         .decode(s.trim_end_matches('='))
-        .map_err(|_| ApiError::bad_request("bad_path", "path — base64url от protobuf Path"))?;
-    let p = pb::Path::decode(&bytes[..])
-        .map_err(|_| ApiError::bad_request("bad_path", "path не разбирается"))?;
+        .map_err(|_| {
+            ApiError::bad_request(
+                "bad_path",
+                trs!(
+                    "path must be base64url of a protobuf Path",
+                    "path — base64url от protobuf Path"
+                ),
+            )
+        })?;
+    let p = pb::Path::decode(&bytes[..]).map_err(|_| {
+        ApiError::bad_request("bad_path", trs!("cannot parse path", "path не разбирается"))
+    })?;
     validate_proto_path(&p).map_err(|e| ApiError::bad_request("bad_path", e.to_string()))?;
     Ok(p)
 }
@@ -120,7 +130,10 @@ pub async fn purge_deleted(
     if !req.seqs.is_empty() && req.seqs.len() != req.paths.len() {
         return Err(ApiError::bad_request(
             "bad_field",
-            "seqs: по одному на путь или пусто",
+            trs!(
+                "seqs: one per path, or empty",
+                "seqs: по одному на путь или пусто"
+            ),
         ));
     }
     let seqs = req.seqs;
@@ -145,9 +158,9 @@ pub async fn purge_history(
     Extension(a): Extension<AuthCtx>,
     Proto(req): Proto<pb::HistoryPurge>,
 ) -> ApiResult<Proto<pb::PurgeResult>> {
-    let p = req
-        .path
-        .ok_or_else(|| ApiError::bad_request("bad_path", "нужен путь"))?;
+    let p = req.path.ok_or_else(|| {
+        ApiError::bad_request("bad_path", trs!("a path is required", "нужен путь"))
+    })?;
     validate_proto_path(&p).map_err(|e| ApiError::bad_request("bad_path", e.to_string()))?;
     let key = canonical_encode(&p);
     let before = req.before_rev;
@@ -177,7 +190,10 @@ pub async fn put_retention(
     if !(1..=3650).contains(&req.days) {
         return Err(ApiError::bad_request(
             "bad_retention",
-            "окно хранения: 1–3650 дней",
+            trs!(
+                "the retention window must be 1 to 3650 days",
+                "окно хранения: 1–3650 дней"
+            ),
         ));
     }
     let days = req.days;
@@ -212,14 +228,22 @@ fn if_match(h: &HeaderMap) -> ApiResult<u64> {
     let Some(v) = h.get(header::IF_MATCH) else {
         return Ok(0);
     };
-    let s = v
-        .to_str()
-        .map_err(|_| ApiError::bad_request("bad_if_match", "неверный If-Match"))?;
+    let s = v.to_str().map_err(|_| {
+        ApiError::bad_request(
+            "bad_if_match",
+            trs!("invalid If-Match", "неверный If-Match"),
+        )
+    })?;
     s.trim()
         .trim_start_matches("W/")
         .trim_matches('"')
         .parse()
-        .map_err(|_| ApiError::bad_request("bad_if_match", "неверный If-Match"))
+        .map_err(|_| {
+            ApiError::bad_request(
+                "bad_if_match",
+                trs!("invalid If-Match", "неверный If-Match"),
+            )
+        })
 }
 
 pub async fn put_vault_key(
@@ -230,7 +254,10 @@ pub async fn put_vault_key(
     if req.record.is_empty() || req.record.len() > 4096 {
         return Err(ApiError::bad_request(
             "bad_record",
-            "запись ключа: 1–4096 байт",
+            trs!(
+                "the key record must be 1 to 4096 bytes",
+                "запись ключа: 1–4096 байт"
+            ),
         ));
     }
     let expected = if_match(&headers)?;
@@ -248,7 +275,10 @@ pub async fn put_vault_key(
         None => Err(ApiError::new(
             StatusCode::PRECONDITION_FAILED,
             "version_mismatch",
-            "запись ключа изменилась: перечитайте её",
+            trs!(
+                "the key record has changed: read it again",
+                "запись ключа изменилась: перечитайте её"
+            ),
         )),
     }
 }
@@ -269,7 +299,7 @@ pub async fn put_migration(
             if vault::meta_blob(c, "vault_key")?.is_none() {
                 return Err(ApiError::conflict(
                     "no_vault_key",
-                    "сначала нужна запись ключа",
+                    trs!("a key record is needed first", "сначала нужна запись ключа"),
                 ));
             }
             // Смена ключа — только на следующее поколение, и только после записи
@@ -283,7 +313,7 @@ pub async fn put_migration(
                 if m.to_epoch != vault::key_epoch(c)? + 1 || record_epoch != m.to_epoch {
                     return Err(ApiError::conflict(
                         "bad_epoch",
-                        "смена ключа — только на следующее поколение, после записи его ключа",
+                        trs!("the key can only move to the next generation, after its key record is written", "смена ключа — только на следующее поколение, после записи его ключа"),
                     ));
                 }
             }
@@ -293,7 +323,7 @@ pub async fn put_migration(
                 if old.device != m.device {
                     return Err(ApiError::conflict(
                         "migration_in_progress",
-                        "миграцию уже ведёт другое устройство",
+                        trs!("another device is already running the migration", "миграцию уже ведёт другое устройство"),
                     ));
                 }
                 return Ok(());
@@ -339,18 +369,29 @@ pub async fn purge_migration(
         }
         PurgeOutcome::BadSeq => Err(ApiError::bad_request(
             "bad_seq",
-            "max_seq впереди головы лога",
+            trs!(
+                "max_seq is ahead of the change log",
+                "max_seq впереди головы лога"
+            ),
         )),
         PurgeOutcome::Incomplete { source, target } => Err(ApiError::conflict(
             "migration_incomplete",
-            format!(
+            tr!(
+                "{target} of {source} entries re-uploaded: too early to erase the old ones, upload \
+                 the rest",
                 "перезалито {target} записей из {source}: стирать прежние рано, перезалейте их"
             ),
         )),
-        PurgeOutcome::NoMigration => Err(ApiError::conflict("no_migration", "миграция не начата")),
+        PurgeOutcome::NoMigration => Err(ApiError::conflict(
+            "no_migration",
+            trs!("the migration has not started", "миграция не начата"),
+        )),
         PurgeOutcome::PlaintextChanged => Err(ApiError::conflict(
             "plaintext_changed",
-            "открытые файлы изменились после снимка: доперезалейте их",
+            trs!(
+                "plaintext files changed after the snapshot: upload them too",
+                "открытые файлы изменились после снимка: доперезалейте их"
+            ),
         )),
     }
 }
