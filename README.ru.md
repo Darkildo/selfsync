@@ -84,6 +84,8 @@ docker compose run --rm selfsync link --vault notes --name phone
 
 Обновление: новая версия в `SELFSYNC_VERSION` в `.env`, затем `docker compose pull && docker compose up -d`. Образ собирает GitHub Actions из бинаря опубликованного релиза (со сверкой по `SHA256SUMS`), у него есть аттестация происхождения: `gh attestation verify oci://ghcr.io/darkildo/selfsync:X.Y.Z --owner Darkildo`. Собрать тот же образ у себя, не скачивая: `docker compose -f docker-compose.yml -f compose.build.yml up -d --build`.
 
+**Без домена и открытых портов:** если устройства уже в Tailscale, [deploy/tailscale](deploy/tailscale/README.ru.md) запускает тот же образ за Tailscale Serve, и сервер доступен только внутри вашей сети.
+
 Ниже - режимы и настройки подробно.
 
 ### Какой режим выбрать

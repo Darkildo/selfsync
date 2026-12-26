@@ -84,6 +84,8 @@ docker compose run --rm selfsync link --vault notes --name phone
 
 To update, set the new version in `SELFSYNC_VERSION` in `.env`, then run `docker compose pull && docker compose up -d`. The image is built by GitHub Actions from the published release binary (checked against `SHA256SUMS`) and carries a provenance attestation: `gh attestation verify oci://ghcr.io/darkildo/selfsync:X.Y.Z --owner Darkildo`. To build the same image yourself instead of pulling it: `docker compose -f docker-compose.yml -f compose.build.yml up -d --build`.
 
+**No domain or public ports:** if your devices are already on Tailscale, [deploy/tailscale](deploy/tailscale/) runs the same image behind Tailscale Serve, reachable only inside your tailnet.
+
 The rest of this section explains the modes and settings in detail.
 
 ### Choosing a mode
