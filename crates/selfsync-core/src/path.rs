@@ -5,6 +5,7 @@
 //! версий будет много, а разъехавшиеся не-ASCII имена потом уже не свести. Клиент
 //! нормализует в NFC до отправки ([`VaultPath::normalize`]).
 
+use crate::{tr, trs};
 use std::fmt;
 
 use selfsync_proto::v1 as pb;
@@ -30,29 +31,29 @@ const MODE_ENCRYPTED_EPOCH: u8 = 2;
 /// Причина отказа в пути. Коды стабильны: они уходят клиенту в `Rejected.code`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PathError {
-    #[error("пустой путь")]
+    #[error("{}", trs!("empty path", "пустой путь"))]
     Empty,
-    #[error("слишком много сегментов")]
+    #[error("{}", trs!("too many segments", "слишком много сегментов"))]
     TooManySegments,
-    #[error("пустой сегмент")]
+    #[error("{}", trs!("empty segment", "пустой сегмент"))]
     EmptySegment,
-    #[error("сегмент `.` или `..`")]
+    #[error("{}", trs!("segment `.` or `..`", "сегмент `.` или `..`"))]
     DotSegment,
-    #[error("сегмент не в UTF-8")]
+    #[error("{}", trs!("segment is not UTF-8", "сегмент не в UTF-8"))]
     NotUtf8,
-    #[error("сегмент не в NFC")]
+    #[error("{}", trs!("segment is not NFC", "сегмент не в NFC"))]
     NotNfc,
-    #[error("управляющий символ в сегменте")]
+    #[error("{}", trs!("control character in a segment", "управляющий символ в сегменте"))]
     ControlChar,
-    #[error("разделитель внутри сегмента")]
+    #[error("{}", trs!("separator inside a segment", "разделитель внутри сегмента"))]
     Separator,
-    #[error("пробел или точка в конце сегмента")]
+    #[error("{}", trs!("space or dot at the end of a segment", "пробел или точка в конце сегмента"))]
     TrailingSpaceOrDot,
-    #[error("сегмент длиннее {MAX_SEGMENT_BYTES} байт")]
+    #[error("{}", tr!("segment longer than {MAX_SEGMENT_BYTES} bytes", "сегмент длиннее {MAX_SEGMENT_BYTES} байт"))]
     SegmentTooLong,
-    #[error("путь длиннее {MAX_PATH_BYTES} байт")]
+    #[error("{}", tr!("path longer than {MAX_PATH_BYTES} bytes", "путь длиннее {MAX_PATH_BYTES} байт"))]
     PathTooLong,
-    #[error("повреждённое каноническое кодирование")]
+    #[error("{}", trs!("damaged canonical encoding", "повреждённое каноническое кодирование"))]
     BadEncoding,
 }
 

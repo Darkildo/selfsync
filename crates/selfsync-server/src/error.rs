@@ -4,6 +4,7 @@
 use axum::response::{IntoResponse, Response};
 use http::{HeaderValue, StatusCode, header};
 use prost::Message;
+use selfsync_core::{tr, trs};
 use selfsync_proto::v1 as pb;
 use selfsync_proto::{CONTENT_TYPE_PROTOBUF, PROTO_VERSION};
 
@@ -57,14 +58,14 @@ impl ApiError {
     }
 
     pub fn not_found(code: &'static str) -> Self {
-        Self::new(StatusCode::NOT_FOUND, code, "не найдено")
+        Self::new(StatusCode::NOT_FOUND, code, trs!("not found", "не найдено"))
     }
 
     pub fn unauthorized() -> Self {
         Self::new(
             StatusCode::UNAUTHORIZED,
             "unauthorized",
-            "нужен действующий токен",
+            trs!("a valid token is required", "нужен действующий токен"),
         )
     }
 
@@ -83,18 +84,21 @@ impl ApiError {
             ..Self::new(
                 StatusCode::TOO_MANY_REQUESTS,
                 "rate_limited",
-                format!("слишком много неудачных попыток, повторите через {secs} с"),
+                tr!(
+                    "too many failed attempts, try again in {secs} s",
+                    "слишком много неудачных попыток, повторите через {secs} с"
+                ),
             )
         }
     }
 
     /// Внутренняя ошибка: подробности — только в лог.
     pub fn internal(err: impl std::fmt::Display) -> Self {
-        tracing::error!(error = %err, "внутренняя ошибка");
+        tracing::error!(error = %err, "{}", tr!("internal error", "внутренняя ошибка"));
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal",
-            "внутренняя ошибка сервера",
+            trs!("internal server error", "внутренняя ошибка сервера"),
         )
     }
 }

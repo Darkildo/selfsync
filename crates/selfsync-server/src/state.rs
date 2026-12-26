@@ -2,6 +2,7 @@
 //! кроме кэша открытых пулов и счётчиков простоя: любой процесс можно убить в
 //! любой момент (CGI, запуск по требованию).
 
+use selfsync_core::trs;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
@@ -154,7 +155,10 @@ impl AppState {
     /// Открывает vault (каталог, схема) или берёт уже открытый.
     pub fn vault(&self, name: &str) -> ApiResult<Arc<Vault>> {
         if !db::server::valid_vault_name(name) {
-            return Err(ApiError::bad_request("bad_vault", "неверное имя vault'а"));
+            return Err(ApiError::bad_request(
+                "bad_vault",
+                trs!("invalid vault name", "неверное имя vault'а"),
+            ));
         }
         if let Some(v) = self
             .vaults

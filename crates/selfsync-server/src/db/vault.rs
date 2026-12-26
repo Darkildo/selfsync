@@ -7,6 +7,7 @@ use prost::Message;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use selfsync_core::hash::Hash;
 use selfsync_core::path::{PathError, canonical_decode, canonical_encode, validate_proto_path};
+use selfsync_core::{tr, trs};
 use selfsync_proto::v1 as pb;
 
 use super::{i, migrate, u};
@@ -538,7 +539,10 @@ fn bad_tag(tags: &[&Vec<u8>]) -> Option<pb::OpResult> {
     tags.iter().any(|t| t.len() > MAX_TAG).then(|| {
         rejected(
             "bad_tag",
-            format!("подпись записи — не больше {MAX_TAG} байт"),
+            tr!(
+                "the entry signature must be at most {MAX_TAG} bytes",
+                "подпись записи — не больше {MAX_TAG} байт"
+            ),
         )
     })
 }
@@ -585,19 +589,25 @@ impl KeyState {
 #[allow(clippy::result_large_err)]
 fn check_path(p: Option<&pb::Path>, ks: &KeyState) -> Result<Vec<u8>, pb::OpResult> {
     let Some(p) = p else {
-        return Err(rejected("path_missing", "нет пути"));
+        return Err(rejected("path_missing", trs!("no path", "нет пути")));
     };
     validate_proto_path(p).map_err(|e| reject_path(&e))?;
     if !p.encrypted && ks.forbids_plaintext() {
         return Err(rejected(
             "plaintext_in_encrypted_vault",
-            "vault зашифрован: открытые записи запрещены",
+            trs!(
+                "the vault is encrypted: plaintext entries are not allowed",
+                "vault зашифрован: открытые записи запрещены"
+            ),
         ));
     }
     if p.encrypted && !ks.accepts_epoch(selfsync_core::path::path_epoch(p)) {
         return Err(rejected(
             "stale_key_epoch",
-            "ключ шифрования сменился: перечитайте запись ключа",
+            trs!(
+                "the encryption key has changed: read the key record again",
+                "ключ шифрования сменился: перечитайте запись ключа"
+            ),
         ));
     }
     Ok(canonical_encode(p))
@@ -631,7 +641,7 @@ pub fn apply_ops(
     let mut results = Vec::with_capacity(ops.len());
     for op in ops {
         let r = match &op.kind {
-            None => rejected("op_empty", "пустая операция"),
+            None => rejected("op_empty", trs!("empty operation", "пустая операция")),
             Some(pb::op::Kind::Put(p)) => op_put(&tx, ctx, &ks, &mut seq, p)?,
             Some(pb::op::Kind::Delete(d)) => op_delete(&tx, ctx, &mut seq, d)?,
             Some(pb::op::Kind::Rename(r)) => op_rename(&tx, ctx, &ks, &mut seq, r)?,
@@ -664,13 +674,22 @@ fn op_put(
         Err(r) => return Ok(r),
     };
     let Some(hash) = Hash::from_slice(&p.hash) else {
-        return Ok(rejected("bad_hash", "хэш должен быть 32 байта"));
+        return Ok(rejected(
+            "bad_hash",
+            trs!("the hash must be 32 bytes", "хэш должен быть 32 байта"),
+        ));
     };
     if let Some(r) = bad_tag(&[&p.tag]) {
         return Ok(r);
     }
     if p.size > ctx.max_blob_size {
-        return Ok(rejected("too_large", "файл больше лимита сервера"));
+        return Ok(rejected(
+            "too_large",
+            trs!(
+                "the file exceeds the server's limit",
+                "файл больше лимита сервера"
+            ),
+        ));
     }
     let row = get_file(tx, &key)?;
     // 2. Идемпотентность раньше base_rev.
@@ -790,13 +809,19 @@ fn op_rename(
     if from[0] != to[0] {
         return Ok(rejected(
             "rename_mode_mismatch",
-            "переименование между открытым и зашифрованным путём",
+            trs!(
+                "rename between a plaintext and an encrypted path",
+                "переименование между открытым и зашифрованным путём"
+            ),
         ));
     }
     if from == to {
         return Ok(rejected(
             "rename_same_path",
-            "источник совпадает с назначением",
+            trs!(
+                "the source is the same as the destination",
+                "источник совпадает с назначением"
+            ),
         ));
     }
     if let Some(res) = bad_tag(&[&r.tag, &r.from_tag]) {

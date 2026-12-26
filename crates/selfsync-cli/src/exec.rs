@@ -1,6 +1,7 @@
 //! Исполнитель действий ядра на обычной ФС и HTTP (reqwest). Контракт — как у
 //! исполнителя плагина: условия записи, Precondition/NotFound, настоящие имена.
 
+use selfsync_core::tr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -46,9 +47,14 @@ fn lock_folder(state: &Path) -> anyhow::Result<Option<std::fs::File>> {
         }
         if std::time::Instant::now() >= deadline {
             anyhow::bail!(
-                "папка синхронизируется другим процессом ({}). Остановите его, например \
+                "{}",
+                tr!(
+                    "another process is syncing this folder ({}). Stop it, for example with `systemctl \
+                 --user stop selfsync-cli@<folder>`, and try again",
+                    "папка синхронизируется другим процессом ({}). Остановите его, например \
                  `systemctl --user stop selfsync-cli@<папка>`, и повторите",
-                state.join(LOCK_FILE).display()
+                    state.join(LOCK_FILE).display()
+                )
             );
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -201,7 +207,8 @@ impl Exec {
                     let mut fh = open_own(&f).await?;
                     let size = fh.metadata().await?.len();
                     if size < offset {
-                        return Ok(failed(format!(
+                        return Ok(failed(tr!(
+                            "gap in temporary file {temp}: {size} < {offset}",
                             "разрыв во временном файле {temp}: {size} < {offset}"
                         )));
                     }
@@ -327,7 +334,10 @@ impl Exec {
                 }
                 IoResult::Done
             }
-            other => failed(format!("действие без ответа: {other:?}")),
+            other => failed(tr!(
+                "action without a result: {other:?}",
+                "действие без ответа: {other:?}"
+            )),
         })
     }
 
@@ -456,7 +466,9 @@ impl Exec {
     /// Изменять можно только пути без символических ссылок.
     async fn inside(&self, path: &str) -> std::io::Result<()> {
         match self.link_on(path).await? {
-            Some(link) => Err(std::io::Error::other(format!(
+            Some(link) => Err(std::io::Error::other(tr!(
+                "{path}: the path goes through the symbolic link {link}; not writing outside the \
+                 vault",
                 "{path}: путь ведёт через символическую ссылку {link} — вне vault'а не пишем"
             ))),
             None => Ok(()),
@@ -636,7 +648,8 @@ impl Exec {
                 return Ok(name);
             }
         }
-        Err(std::io::Error::other(format!(
+        Err(std::io::Error::other(tr!(
+            "{path}: no free temporary name",
             "{path}: нет свободного временного имени"
         )))
     }
@@ -752,7 +765,8 @@ async fn open_own(path: &Path) -> std::io::Result<tokio::fs::File> {
         md.is_file() && single
     };
     if !own(&tokio::fs::symlink_metadata(path).await?) {
-        return Err(std::io::Error::other(format!(
+        return Err(std::io::Error::other(tr!(
+            "temporary file {} was replaced by a link",
             "временный файл {} подменён ссылкой",
             path.display()
         )));

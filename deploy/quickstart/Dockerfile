@@ -11,9 +11,9 @@ ARG TARGETARCH
 RUN apk add --no-cache curl
 WORKDIR /dl
 RUN set -eu; \
-    test -n "$VERSION" || { echo "задайте SELFSYNC_VERSION в .env"; exit 1; }; \
+    test -n "$VERSION" || { echo "set SELFSYNC_VERSION in .env"; exit 1; }; \
     case "$TARGETARCH" in amd64) t=x86_64 ;; arm64) t=aarch64 ;; \
-      *) echo "архитектура $TARGETARCH не поддерживается"; exit 1 ;; esac; \
+      *) echo "architecture $TARGETARCH is not supported"; exit 1 ;; esac; \
     f="selfsync-$t-unknown-linux-musl"; \
     base="https://github.com/Darkildo/selfsync/releases/download/server-$VERSION"; \
     curl -fsSL -o "$f" "$base/$f"; \

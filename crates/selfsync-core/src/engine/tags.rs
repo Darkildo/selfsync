@@ -9,6 +9,7 @@
 //! Подпись обязательна для записей поколения ключа не ниже `Index::tags_from`
 //! (запись ключа формата 4); в остальных vault'ах проверяется, если она есть.
 
+use crate::{tr, trs};
 use selfsync_proto::v1 as pb;
 
 use super::ctx::State;
@@ -200,8 +201,11 @@ pub(crate) fn check_with(k: &VaultKeys, required: bool, e: &pb::Entry) -> Result
 /// Причина для журнала.
 pub(crate) fn why(b: Bad) -> &'static str {
     match b {
-        Bad::Tag => "подпись не сходится",
-        Bad::Rollback => "старая версия под видом новой",
+        Bad::Tag => trs!("the signature does not match", "подпись не сходится"),
+        Bad::Rollback => trs!(
+            "an old version passed off as a new one",
+            "старая версия под видом новой"
+        ),
     }
 }
 
@@ -214,7 +218,8 @@ pub(crate) fn report(cx: &super::ctx::Ctx, mut paths: Vec<String>, why: &str) {
     paths.dedup();
     cx.log(
         super::types::LogLevel::Error,
-        format!(
+        tr!(
+            "the server returned forged entries ({why}), they were not applied: {}",
             "сервер подменил записи ({why}), они не применены: {}",
             paths.join(", ")
         ),

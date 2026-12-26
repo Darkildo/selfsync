@@ -3,6 +3,7 @@
 //! квоты. Только читает. Отказ — то, из-за чего синк не работает или данные под
 //! угрозой; предупреждение — то, что стоит поправить.
 
+use selfsync_core::{tr, trs};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -104,12 +105,16 @@ pub fn doctor(config: &Config, opts: &Options) -> Report {
 }
 
 fn data_dir(config: &Config, r: &mut Report) -> bool {
-    let what = "каталог данных";
+    let what = trs!("data directory", "каталог данных");
     let dir = &config.data_dir;
     let md = match std::fs::metadata(dir) {
         Ok(m) if m.is_dir() => m,
         Ok(_) => {
-            r.add(Level::Fail, what, format!("{} — не каталог", dir.display()));
+            r.add(
+                Level::Fail,
+                what,
+                tr!("{} is not a directory", "{} — не каталог", dir.display()),
+            );
             return false;
         }
         Err(e) => {
@@ -126,7 +131,8 @@ fn data_dir(config: &Config, r: &mut Report) -> bool {
             r.add(
                 Level::Fail,
                 what,
-                format!(
+                tr!(
+                    "{}: cannot write ({e}), the server will not be able to save anything",
                     "{}: запись невозможна ({e}) — сервер не сможет сохранять",
                     dir.display()
                 ),
@@ -138,8 +144,9 @@ fn data_dir(config: &Config, r: &mut Report) -> bool {
         r.add(
             Level::Warn,
             what,
-            format!(
-                "{} доступен другим пользователям системы (права {:o}) — там токены и \
+            tr!(
+                "{} is accessible to other system users (mode {:o}), and it holds tokens and notes; \
+                 chmod 700", "{} доступен другим пользователям системы (права {:o}) — там токены и \
                  заметки; chmod 700",
                 dir.display(),
                 md.permissions().mode() & 0o777
@@ -166,29 +173,52 @@ fn free_space(dir: &Path) -> Option<(u64, u64)> {
 }
 
 fn disk_space(dir: &Path, r: &mut Report) {
-    let what = "место на диске";
+    let what = trs!("disk space", "место на диске");
     let Some((free, total)) = free_space(dir) else {
-        r.add(Level::Skip, what, "не удалось узнать");
+        r.add(
+            Level::Skip,
+            what,
+            trs!("could not determine", "не удалось узнать"),
+        );
         return;
     };
-    let text = format!("свободно {} из {}", fmt_bytes(free), fmt_bytes(total));
+    let text = tr!(
+        "{} of {} free",
+        "свободно {} из {}",
+        fmt_bytes(free),
+        fmt_bytes(total)
+    );
     if free < GIB / 10 {
         r.add(
             Level::Fail,
             what,
-            format!("{text} — сервер вот-вот перестанет принимать файлы"),
+            tr!(
+                "{text}: the server is about to stop accepting files",
+                "{text} — сервер вот-вот перестанет принимать файлы"
+            ),
         );
     } else if free < GIB || free.saturating_mul(20) < total {
-        r.add(Level::Warn, what, format!("{text} — мало"));
+        r.add(
+            Level::Warn,
+            what,
+            tr!("{text}: running low", "{text} — мало"),
+        );
     } else {
         r.add(Level::Ok, what, text);
     }
 }
 
 fn databases(config: &Config, r: &mut Report) -> Vec<String> {
-    let what = "базы";
+    let what = trs!("databases", "базы");
     if let Err(e) = crate::cmd::server_conn(config) {
-        r.add(Level::Fail, what, format!("server.db не открывается: {e}"));
+        r.add(
+            Level::Fail,
+            what,
+            tr!(
+                "cannot open server.db: {e}",
+                "server.db не открывается: {e}"
+            ),
+        );
         return Vec::new();
     }
     let names = list_vault_dirs(config);
@@ -199,14 +229,21 @@ fn databases(config: &Config, r: &mut Report) -> Vec<String> {
             Err(e) => r.add(
                 Level::Fail,
                 what,
-                format!("vault «{n}» не открывается: {e}"),
+                tr!(
+                    "cannot open vault “{n}”: {e}",
+                    "vault «{n}» не открывается: {e}"
+                ),
             ),
         }
     }
     r.add(
         Level::Ok,
         what,
-        format!("server.db и vault'ов: {}", ok.len()),
+        tr!(
+            "server.db and vaults: {}",
+            "server.db и vault'ов: {}",
+            ok.len()
+        ),
     );
     ok
 }
@@ -223,13 +260,17 @@ fn is_local(host: &str) -> bool {
 }
 
 fn public_url(config: &Config, r: &mut Report) {
-    let what = "внешний адрес";
+    let what = trs!("public address", "внешний адрес");
     let Some(url) = &config.public_url else {
         r.add(
             Level::Warn,
             what,
-            "SELFSYNC_PUBLIC_URL не задан: ссылки подключения строятся из заголовков \
-             запроса и за прокси могут указать на внутренний адрес",
+            trs!(
+                "SELFSYNC_PUBLIC_URL is not set: connect links are built from request headers and, \
+             behind a proxy, may point to an internal address",
+                "SELFSYNC_PUBLIC_URL не задан: ссылки подключения строятся из заголовков \
+             запроса и за прокси могут указать на внутренний адрес"
+            ),
         );
         return;
     };
@@ -238,7 +279,9 @@ fn public_url(config: &Config, r: &mut Report) {
         r.add(
             Level::Warn,
             what,
-            format!(
+            tr!(
+                "{url} has no TLS: tokens and (without encryption) notes travel in the clear, and \
+                 mobile Obsidian may refuse to connect",
                 "{url} — без TLS: токены и (без шифрования) заметки идут открыто, а \
                  мобильный Obsidian может отказаться соединяться"
             ),
@@ -251,9 +294,13 @@ fn public_url(config: &Config, r: &mut Report) {
     if proxied && !config.trusted_proxy {
         r.add(
             Level::Warn,
-            "прокси",
-            "похоже, сервер за обратным прокси, а SELFSYNC_TRUSTED_PROXY выключен: лимит \
-             неудачных попыток считает всех клиентов одним адресом прокси",
+            trs!("proxy", "прокси"),
+            trs!(
+                "the server seems to be behind a reverse proxy, but SELFSYNC_TRUSTED_PROXY is off: \
+             the failed-attempt limit counts all clients as one address, the proxy's",
+                "похоже, сервер за обратным прокси, а SELFSYNC_TRUSTED_PROXY выключен: лимит \
+             неудачных попыток считает всех клиентов одним адресом прокси"
+            ),
         );
     }
 }
@@ -266,7 +313,7 @@ fn has_command(name: &str) -> bool {
 }
 
 fn external(config: &Config, r: &mut Report) {
-    let what = "снаружи";
+    let what = trs!("from outside", "снаружи");
     let Some(url) = &config.public_url else {
         return;
     };
@@ -274,8 +321,9 @@ fn external(config: &Config, r: &mut Report) {
         r.add(
             Level::Skip,
             what,
-            "curl не найден — проверьте с устройства: selfsync-cli check или «Проверить \
-             соединение» в плагине",
+            trs!("curl not found: check from a device with selfsync-cli check or “Check connection” in \
+             the plugin", "curl не найден — проверьте с устройства: selfsync-cli check или «Проверить \
+             соединение» в плагине"),
         );
         return;
     }
@@ -294,13 +342,13 @@ fn external(config: &Config, r: &mut Report) {
     let stderr = String::from_utf8_lossy(&out.stderr);
     match out.status.code() {
         Some(0) if stdout.contains("\"status\":\"ok\"") => {
-            r.add(Level::Ok, what, format!("{url} отвечает"));
+            r.add(Level::Ok, what, tr!("{url} responds", "{url} отвечает"));
         }
         Some(0) => r.add(
             Level::Fail,
             what,
-            format!(
-                "{url}/v1/health отвечает не как selfsync (HTTP {}) — проверьте путь в прокси",
+            tr!(
+                "{url}/v1/health does not answer like selfsync (HTTP {}): check the path in the proxy", "{url}/v1/health отвечает не как selfsync (HTTP {}) — проверьте путь в прокси",
                 stdout.lines().last().unwrap_or("?")
             ),
         ),
@@ -308,12 +356,12 @@ fn external(config: &Config, r: &mut Report) {
         Some(60 | 51 | 35) => r.add(
             Level::Fail,
             what,
-            format!("сертификат {url} не принят: {}", stderr.trim()),
+            tr!("certificate of {url} not accepted: {}", "сертификат {url} не принят: {}", stderr.trim()),
         ),
         _ => r.add(
             Level::Fail,
             what,
-            format!("{url} недоступен отсюда: {}", stderr.trim()),
+            tr!("{url} is unreachable from here: {}", "{url} недоступен отсюда: {}", stderr.trim()),
         ),
     }
 }
@@ -356,25 +404,39 @@ fn timers(root: &Path, r: &mut Report) {
     for (unit, why) in [
         (
             "selfsync-verify.timer",
-            "порча хранилища останется незамеченной",
+            trs!(
+                "storage corruption will go unnoticed",
+                "порча хранилища останется незамеченной"
+            ),
         ),
-        ("selfsync-backup.timer", "бэкапов не будет"),
+        (
+            "selfsync-backup.timer",
+            trs!("there will be no backups", "бэкапов не будет"),
+        ),
         (
             "selfsync-sweep.timer",
-            "удалённое не стирается после срока хранения",
+            trs!(
+                "deleted data is not erased after the retention window",
+                "удалённое не стирается после срока хранения"
+            ),
         ),
     ] {
         match timer_state(root, unit) {
-            "enabled" => r.add(Level::Ok, unit, "включён"),
+            "enabled" => r.add(Level::Ok, unit, trs!("enabled", "включён")),
             "disabled" => r.add(
                 Level::Warn,
                 unit,
-                format!("не включён — {why}; systemctl enable --now {unit}"),
+                tr!(
+                    "not enabled: {why}; systemctl enable --now {unit}",
+                    "не включён — {why}; systemctl enable --now {unit}"
+                ),
             ),
             _ => r.add(
                 Level::Warn,
                 unit,
-                format!(
+                tr!(
+                    "not installed: {why}; the units are in deploy/systemd of the repository, then \
+                     systemctl enable --now {unit}",
                     "не установлен — {why}; юниты — в deploy/systemd репозитория, затем \
                      systemctl enable --now {unit}"
                 ),
@@ -384,12 +446,16 @@ fn timers(root: &Path, r: &mut Report) {
 }
 
 fn backups(config: &Config, opts: &Options, systemd: bool, r: &mut Report) {
-    let what = "бэкапы";
+    let what = trs!("backups", "бэкапы");
     let dir = &opts.backup_dir;
     let Ok(md) = std::fs::metadata(dir) else {
         // Без systemd бэкапы могут жить где угодно: не знаем, где искать.
         let level = if systemd { Level::Warn } else { Level::Skip };
-        r.add(level, what, format!("{} не найден", dir.display()));
+        r.add(
+            level,
+            what,
+            tr!("{} not found", "{} не найден", dir.display()),
+        );
         return;
     };
     let data_dev = std::fs::metadata(&config.data_dir).map(|m| m.dev()).ok();
@@ -397,8 +463,9 @@ fn backups(config: &Config, opts: &Options, systemd: bool, r: &mut Report) {
         r.add(
             Level::Warn,
             what,
-            format!(
-                "{} на том же диске, что и данные — отказ диска унесёт и их; смонтируйте \
+            tr!(
+                "{} is on the same disk as the data, so a disk failure takes both; mount another disk \
+                 there", "{} на том же диске, что и данные — отказ диска унесёт и их; смонтируйте \
                  туда другой диск",
                 dir.display()
             ),
@@ -415,18 +482,30 @@ fn backups(config: &Config, opts: &Options, systemd: bool, r: &mut Report) {
         .map(|m| crate::blobs::mtime_ms(&m))
         .max();
     match newest {
-        None => r.add(Level::Warn, what, format!("в {} пусто", dir.display())),
+        None => r.add(
+            Level::Warn,
+            what,
+            tr!("{} is empty", "в {} пусто", dir.display()),
+        ),
         Some(at) if opts.now_ms - at > BACKUP_STALE_MS => r.add(
             Level::Warn,
             what,
-            format!("последний — {} дн. назад", (opts.now_ms - at) / DAY_MS),
+            tr!(
+                "the last one is {} days old",
+                "последний — {} дн. назад",
+                (opts.now_ms - at) / DAY_MS
+            ),
         ),
-        Some(_) => r.add(Level::Ok, what, format!("свежий в {}", dir.display())),
+        Some(_) => r.add(
+            Level::Ok,
+            what,
+            tr!("there is a recent one in {}", "свежий в {}", dir.display()),
+        ),
     }
 }
 
 fn vault(config: &Config, name: &str, now: i64, r: &mut Report) {
-    let what = format!("vault «{name}»");
+    let what = tr!("vault “{name}”", "vault «{name}»");
     let Ok(v) = open_vault(config, name, 1) else {
         return;
     };
@@ -436,7 +515,10 @@ fn vault(config: &Config, name: &str, now: i64, r: &mut Report) {
         None => r.add(
             Level::Warn,
             &what,
-            "selfsync verify ещё не запускался — включите selfsync-verify.timer",
+            trs!(
+                "selfsync verify has never run: enable selfsync-verify.timer",
+                "selfsync verify ещё не запускался — включите selfsync-verify.timer"
+            ),
         ),
         Some(_)
             if m("verify_db_errors").unwrap_or(0) > 0
@@ -445,15 +527,23 @@ fn vault(config: &Config, name: &str, now: i64, r: &mut Report) {
             r.add(
                 Level::Fail,
                 &what,
-                "последний verify нашёл ошибки базы или записи ключа — selfsync verify",
+                trs!("the last verify found errors in the database or the key record: selfsync verify", "последний verify нашёл ошибки базы или записи ключа — selfsync verify"),
             );
         }
         Some(at) if now - at > VERIFY_STALE_MS => r.add(
             Level::Warn,
             &what,
-            format!("последний verify — {} дн. назад", (now - at) / DAY_MS),
+            tr!(
+                "the last verify was {} days ago",
+                "последний verify — {} дн. назад",
+                (now - at) / DAY_MS
+            ),
         ),
-        Some(_) => r.add(Level::Ok, &what, "verify свежий"),
+        Some(_) => r.add(
+            Level::Ok,
+            &what,
+            trs!("verify ran recently", "verify свежий"),
+        ),
     }
     let wanted = crate::db::vault::vault_state(&c)
         .map(|s| s.blobs_wanted)
@@ -462,7 +552,10 @@ fn vault(config: &Config, name: &str, now: i64, r: &mut Report) {
         r.add(
             Level::Warn,
             &what,
-            format!("повреждено блобов: {wanted}, ждут копий с устройств"),
+            tr!(
+                "corrupt blobs: {wanted}, waiting for copies from devices",
+                "повреждено блобов: {wanted}, ждут копий с устройств"
+            ),
         );
     }
     let l = crate::quota::limits(&c, &config.quota.defaults).unwrap_or_default();
@@ -471,7 +564,8 @@ fn vault(config: &Config, name: &str, now: i64, r: &mut Report) {
         r.add(
             Level::Fail,
             &what,
-            format!(
+            tr!(
+                "out of space: {} of {}, new files are not accepted",
                 "место закончилось: {} из {} — новые файлы не принимаются",
                 fmt_bytes(used),
                 fmt_bytes(l.hard)
@@ -481,7 +575,8 @@ fn vault(config: &Config, name: &str, now: i64, r: &mut Report) {
         r.add(
             Level::Warn,
             &what,
-            format!(
+            tr!(
+                "{} used, above the threshold of {}",
                 "занято {} — больше порога {}",
                 fmt_bytes(used),
                 fmt_bytes(l.soft)
@@ -496,7 +591,11 @@ fn vault(config: &Config, name: &str, now: i64, r: &mut Report) {
         r.add(
             Level::Warn,
             &what,
-            format!("устройств {n} из {} — новых не подключить", l.devices),
+            tr!(
+                "{n} of {} devices: no more can connect",
+                "устройств {n} из {} — новых не подключить",
+                l.devices
+            ),
         );
     }
 }
@@ -511,16 +610,28 @@ fn server_quota(config: &Config, vaults: &[String], r: &mut Report) {
         .filter_map(|n| open_vault(config, n, 1).ok())
         .filter_map(|v| v.pool.get().ok().and_then(|c| crate::quota::usage(&c).ok()))
         .sum();
-    let text = format!("занято {} из {}", fmt_bytes(used), fmt_bytes(hard));
-    let what = "квота сервера";
+    let text = tr!(
+        "{} of {} used",
+        "занято {} из {}",
+        fmt_bytes(used),
+        fmt_bytes(hard)
+    );
+    let what = trs!("server quota", "квота сервера");
     if used >= hard {
         r.add(
             Level::Fail,
             what,
-            format!("{text} — новые файлы не принимаются"),
+            tr!(
+                "{text}: new files are not accepted",
+                "{text} — новые файлы не принимаются"
+            ),
         );
     } else if used.saturating_mul(10) >= hard.saturating_mul(9) {
-        r.add(Level::Warn, what, format!("{text} — почти всё"));
+        r.add(
+            Level::Warn,
+            what,
+            tr!("{text}: almost full", "{text} — почти всё"),
+        );
     } else {
         r.add(Level::Ok, what, text);
     }

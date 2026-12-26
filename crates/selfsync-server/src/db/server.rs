@@ -4,6 +4,7 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use selfsync_core::tr;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
@@ -193,13 +194,21 @@ pub fn add_device(
 ) -> anyhow::Result<(u32, String)> {
     anyhow::ensure!(
         valid_vault_name(vault),
-        "имя vault'а должно быть [a-z0-9-]{{1,64}}"
+        "{}",
+        tr!(
+            "the vault name must match [a-z0-9-]{{1,64}}",
+            "имя vault'а должно быть [a-z0-9-]{{1,64}}"
+        )
     );
     check_device_limit(c, vault, max_devices)?;
     let name = name.trim();
     anyhow::ensure!(
         !name.is_empty() && name.len() <= 128,
-        "имя устройства: 1–128 байт"
+        "{}",
+        tr!(
+            "the device name must be 1 to 128 bytes",
+            "имя устройства: 1–128 байт"
+        )
     );
     let token = generate_token()?;
     c.execute(
@@ -351,7 +360,11 @@ pub fn create_join_code(
     created_by: Option<u32>,
     read_only: bool,
 ) -> anyhow::Result<(String, i64)> {
-    anyhow::ensure!(valid_vault_name(vault), "неверное имя vault'а");
+    anyhow::ensure!(
+        valid_vault_name(vault),
+        "{}",
+        tr!("invalid vault name", "неверное имя vault'а")
+    );
     let code = generate_join_code()?;
     let now = now_ms();
     let expires = now + JOIN_TTL_MS;

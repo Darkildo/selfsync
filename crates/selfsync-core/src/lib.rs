@@ -13,6 +13,7 @@ pub mod exclude;
 pub mod handoff;
 pub mod hash;
 pub mod index;
+pub mod lang;
 pub mod merge;
 pub mod path;
 pub mod tempname;

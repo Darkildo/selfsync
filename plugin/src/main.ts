@@ -8,7 +8,7 @@ import { initWasm, Runner } from "./engine.ts";
 import { LOG_FILE, SyncLog } from "./log.ts";
 import { Executor } from "./executor.ts";
 import { HANDOFF_WAIT_MS, isHandoff, pollHandoff } from "./handoff.ts";
-import { formatTime, noticeText, setLanguage, stateText, t } from "./i18n.ts";
+import { formatTime, noticeText, setLanguage, stateText, t, tr } from "./i18n.ts";
 import { AdapterBackend } from "./io/adapter.ts";
 import type { FileBackend } from "./io/backend.ts";
 import { ObsidianHttp } from "./io/http.ts";
@@ -297,13 +297,13 @@ export default class SelfsyncPlugin extends Plugin {
     this.cancelRestart();
     if (this.crashes >= MAX_CRASHES) {
       this.startError = true;
-      this.addLog("error", `ядро упало ${this.crashes} раза подряд — синк остановлен`);
+      this.addLog("error", tr(`the core crashed ${this.crashes} times in a row, sync stopped`, `ядро упало ${this.crashes} раза подряд — синк остановлен`));
       new Notice(t("notice.engineStopped", { n: this.crashes, cmd: t("cmd.syncNow") }), 0);
       this.renderStatus();
       return;
     }
     const delay = Math.min(5 * 60_000, this.restartBaseMs * 2 ** (this.crashes - 1));
-    this.addLog("warn", `перезапуск ядра через ${Math.round(delay / 1000)} с`);
+    this.addLog("warn", tr(`restarting the core in ${Math.round(delay / 1000)} s`, `перезапуск ядра через ${Math.round(delay / 1000)} с`));
     this.restarting = true;
     this.restartTimer = window.setTimeout(() => {
       this.restartTimer = undefined;
@@ -331,7 +331,7 @@ export default class SelfsyncPlugin extends Plugin {
     } catch (e) {
       if (gen !== this.generation) return;
       const message = e instanceof Error ? e.message : String(e);
-      this.addLog("error", `индекс не прочитан: ${message}`);
+      this.addLog("error", tr(`cannot read the index: ${message}`, `индекс не прочитан: ${message}`));
       new Notice(t("notice.error", { message }), 0);
       this.startError = true;
       this.renderStatus();

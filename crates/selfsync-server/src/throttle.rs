@@ -4,6 +4,7 @@
 //! `throttle`), одна реализация на все режимы. Пишется только неудача: успешный
 //! путь стоит одного `SELECT` по первичному ключу.
 
+use selfsync_core::tr;
 use std::net::IpAddr;
 use std::time::Duration;
 
@@ -140,7 +141,7 @@ pub fn fail(c: &Connection, keys: &[Key], now: i64) -> rusqlite::Result<()> {
                 "UPDATE throttle SET blocked_until = ?2 WHERE key = ?1",
                 params![k.key, now.saturating_add(ms(k.rule.block))],
             )?;
-            tracing::warn!(key = %k.key, failures, "лимит неудачных попыток: блокировка");
+            tracing::warn!(key = %k.key, failures, "{}", tr!("failed-attempt limit: blocked", "лимит неудачных попыток: блокировка"));
         }
     }
     Ok(())

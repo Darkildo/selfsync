@@ -4,6 +4,7 @@
 //! `full_scan_ms`; в остальное время перечитываются только пути из событий. Файл
 //! перехэшируется, только если изменились размер или mtime.
 
+use crate::{tr, trs};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::ctx::{Ctx, RACY_MS, SMALL_BLOB, SyncError, SyncResult};
@@ -33,7 +34,13 @@ async fn canonical(cx: &Ctx, raw: &str, is_dir: bool) -> SyncResult<Option<Strin
     let Ok(vp) = VaultPath::normalize(raw) else {
         let already = cx.with_mut(|s| !s.notified.insert(raw.to_owned()));
         if !already {
-            cx.log(LogLevel::Warn, format!("имя не синхронизируется: {raw}"));
+            cx.log(
+                LogLevel::Warn,
+                tr!(
+                    "the name is not synced: {raw}",
+                    "имя не синхронизируется: {raw}"
+                ),
+            );
             cx.notify(Notice::Rejected {
                 path: raw.to_owned(),
                 code: VaultPath::normalize(raw)
@@ -60,7 +67,10 @@ async fn canonical(cx: &Ctx, raw: &str, is_dir: bool) -> SyncResult<Option<Strin
             target = super::resolve::unique_copy(cx, &nfc, &label).await?;
             cx.log(
                 LogLevel::Warn,
-                format!("есть и NFD, и NFC вариант имени: NFD-файл сохранён как {target}"),
+                tr!(
+                    "both NFD and NFC forms of the name exist: the NFD file was saved as {target}",
+                    "есть и NFD, и NFC вариант имени: NFD-файл сохранён как {target}"
+                ),
             );
         }
         let _ = is_dir;
@@ -89,7 +99,10 @@ async fn recover_temp(cx: &Ctx, raw: &str) -> SyncResult<Option<String>> {
         if cx.stat(&target).await?.is_none() {
             cx.log(
                 LogLevel::Warn,
-                format!("доведена прерванная запись: {target}"),
+                tr!(
+                    "finished an interrupted write: {target}",
+                    "доведена прерванная запись: {target}"
+                ),
             );
             return Ok(cx.rename(raw, &target).await?.map(|_| target));
         }
@@ -115,7 +128,10 @@ async fn recover_temp(cx: &Ctx, raw: &str) -> SyncResult<Option<String>> {
     };
     cx.log(
         LogLevel::Warn,
-        format!("доведено прерванное переименование: {raw} → {dest}"),
+        tr!(
+            "finished an interrupted rename: {raw} → {dest}",
+            "доведено прерванное переименование: {raw} → {dest}"
+        ),
     );
     Ok(cx.rename(raw, &dest).await?.map(|_| dest))
 }
@@ -147,7 +163,10 @@ async fn recover_aside(cx: &Ctx, raw: &str, stem: &str) -> SyncResult<Option<Str
     if known || same_as_target {
         cx.log(
             LogLevel::Info,
-            format!("убрана лишняя вытесненная версия: {raw}"),
+            tr!(
+                "removed an unneeded displaced version: {raw}",
+                "убрана лишняя вытесненная версия: {raw}"
+            ),
         );
         cx.delete(raw, super::types::Expect::Any).await?;
         return Ok(None);
@@ -156,7 +175,10 @@ async fn recover_aside(cx: &Ctx, raw: &str, stem: &str) -> SyncResult<Option<Str
         .await?;
     cx.log(
         LogLevel::Warn,
-        format!("вытесненная версия {target} сохранена как {copy}"),
+        tr!(
+            "the displaced version of {target} was saved as {copy}",
+            "вытесненная версия {target} сохранена как {copy}"
+        ),
     );
     if cx.rename(raw, &copy).await?.is_none() {
         return Ok(None);
@@ -168,7 +190,10 @@ async fn recover_aside(cx: &Ctx, raw: &str, stem: &str) -> SyncResult<Option<Str
 async fn trash_abandoned(cx: &Ctx, raw: &str) -> SyncResult<Option<String>> {
     cx.log(
         LogLevel::Warn,
-        format!("брошенный временный файл убран в корзину: {raw}"),
+        tr!(
+            "moved an abandoned temporary file to the trash: {raw}",
+            "брошенный временный файл убран в корзину: {raw}"
+        ),
     );
     cx.trash(raw, super::types::Expect::Any).await?;
     Ok(None)
@@ -563,15 +588,19 @@ fn hold_mass_delete(
     if allowed {
         cx.log(
             LogLevel::Info,
-            format!("удаление {files} из {total} файлов подтверждено"),
+            tr!(
+                "deletion of {files} of {total} files confirmed",
+                "удаление {files} из {total} файлов подтверждено"
+            ),
         );
         return Ok(());
     }
     cx.with_mut(|s| s.need_full_scan = true);
     cx.log(
         LogLevel::Warn,
-        format!(
-            "полный обход не нашёл {files} из {total} файлов: удаления не отправлены, синк остановлен"
+        tr!(
+            "the full scan did not find {files} of {total} files: deletions not sent, sync \
+             stopped", "полный обход не нашёл {files} из {total} файлов: удаления не отправлены, синк остановлен"
         ),
     );
     cx.notify(Notice::MassDelete {
@@ -617,19 +646,26 @@ fn take_links(cx: &Ctx, listing: Vec<FileMeta>) -> Vec<FileMeta> {
     if !forgot.is_empty() {
         cx.log(
             LogLevel::Info,
-            format!("пути под символическими ссылками забыты (на сервере ничего не меняется): {forgot:?}"),
+            tr!("paths under symbolic links forgotten (nothing changes on the server): {forgot:?}", "пути под символическими ссылками забыты (на сервере ничего не меняется): {forgot:?}"),
         );
     }
     if replay {
         cx.log(
             LogLevel::Info,
-            "символическая ссылка исчезла: журнал перечитывается с начала".to_owned(),
+            trs!(
+                "a symbolic link is gone: reading the change log from the start",
+                "символическая ссылка исчезла: журнал перечитывается с начала"
+            )
+            .to_owned(),
         );
     }
     if !fresh.is_empty() {
         cx.log(
             LogLevel::Warn,
-            format!("символические ссылки не синхронизируются: {fresh:?}"),
+            tr!(
+                "symbolic links are not synced: {fresh:?}",
+                "символические ссылки не синхронизируются: {fresh:?}"
+            ),
         );
         cx.notify(Notice::LinksSkipped { paths: fresh });
     }
@@ -645,7 +681,10 @@ fn skip_stuck(cx: &Ctx, raw: &str, e: SyncError) -> SyncResult<Option<String>> {
     };
     cx.log(
         LogLevel::Warn,
-        format!("файл пропущен до следующего обхода: {raw}: {msg}"),
+        tr!(
+            "file skipped until the next scan: {raw}: {msg}",
+            "файл пропущен до следующего обхода: {raw}: {msg}"
+        ),
     );
     let key =
         VaultPath::normalize(raw).map_or_else(|_| raw.to_owned(), |vp| vp.as_str().to_owned());
@@ -672,7 +711,10 @@ pub(crate) async fn scan(cx: &Ctx) -> SyncResult<()> {
         if !forgot.is_empty() {
             cx.log(
                 LogLevel::Info,
-                format!("забыты исключённые пути: {forgot:?}"),
+                tr!(
+                    "excluded paths forgotten: {forgot:?}",
+                    "забыты исключённые пути: {forgot:?}"
+                ),
             );
         }
         let listing = take_links(cx, cx.list().await?);
@@ -685,7 +727,11 @@ pub(crate) async fn scan(cx: &Ctx) -> SyncResult<()> {
         if verify {
             cx.log(
                 LogLevel::Info,
-                "проверка содержимого: все файлы хэшируются заново".to_owned(),
+                trs!(
+                    "content check: hashing every file again",
+                    "проверка содержимого: все файлы хэшируются заново"
+                )
+                .to_owned(),
             );
         }
         let mut present: BTreeMap<String, FileMeta> = BTreeMap::new();
@@ -700,7 +746,13 @@ pub(crate) async fn scan(cx: &Ctx) -> SyncResult<()> {
                 stuck.extend(skip_stuck(
                     cx,
                     &raw,
-                    SyncError::Io("метаданные файла недоступны".into()),
+                    SyncError::Io(
+                        trs!(
+                            "file metadata is not available",
+                            "метаданные файла недоступны"
+                        )
+                        .into(),
+                    ),
                 )?);
                 continue;
             }

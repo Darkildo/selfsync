@@ -263,6 +263,7 @@ fn token_cli_roundtrip() {
     let bin = env!("CARGO_BIN_EXE_selfsync");
     let data = tempfile::tempdir().unwrap();
     let out = Command::new(bin)
+        .env("SELFSYNC_LANG", "en")
         .args(["token", "add", "--data"])
         .arg(data.path())
         .args(["--vault", "notes", "--name", "laptop"])
@@ -281,33 +282,38 @@ fn token_cli_roundtrip() {
         .unwrap();
     assert!(token.len() > 40);
     let list = Command::new(bin)
+        .env("SELFSYNC_LANG", "en")
         .args(["token", "list", "--data"])
         .arg(data.path())
         .output()
         .unwrap();
     let l = String::from_utf8(list.stdout).unwrap();
     assert!(l.contains("laptop"));
-    assert!(l.contains("клиент неизвестен"), "{l}");
+    assert!(l.contains("unknown client"), "{l}");
     assert!(!l.contains(token), "токен не показывается повторно");
     let rv = Command::new(bin)
+        .env("SELFSYNC_LANG", "en")
         .args(["token", "revoke", "--name", "laptop", "--data"])
         .arg(data.path())
         .output()
         .unwrap();
     assert!(rv.status.success());
     let list = Command::new(bin)
+        .env("SELFSYNC_LANG", "en")
         .args(["token", "list", "--data"])
         .arg(data.path())
         .output()
         .unwrap();
-    assert!(String::from_utf8(list.stdout).unwrap().contains("ОТОЗВАН"));
+    assert!(String::from_utf8(list.stdout).unwrap().contains("REVOKED"));
     let vl = Command::new(bin)
+        .env("SELFSYNC_LANG", "en")
         .args(["vault", "list", "--data"])
         .arg(data.path())
         .output()
         .unwrap();
     assert!(String::from_utf8(vl.stdout).unwrap().contains("notes"));
     let link = Command::new(bin)
+        .env("SELFSYNC_LANG", "en")
         .args([
             "link",
             "--vault",
@@ -413,6 +419,7 @@ fn replace_file(path: &std::path::Path, data: &[u8]) {
 
 fn run_verify(data: &std::path::Path, args: &[&str]) -> (i32, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_selfsync"))
+        .env("SELFSYNC_LANG", "en")
         .arg("verify")
         .args(args)
         .arg("--data")
@@ -441,8 +448,8 @@ async fn verify_clean_store_is_ok() {
     assert_eq!((r.orphans, r.uploads), (0, 0));
     let (code, out) = run_verify(&s.config().data_dir, &[]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("server.db: в порядке"), "{out}");
-    assert!(out.contains("vault notes: блобов 2"), "{out}");
+    assert!(out.contains("server.db: ok"), "{out}");
+    assert!(out.contains("vault notes: blobs 2"), "{out}");
     // --quiet на чистом хранилище молчит
     let (code, out) = run_verify(&s.config().data_dir, &["--quiet"]);
     assert_eq!((code, out.as_str()), (0, ""));
@@ -465,8 +472,11 @@ async fn verify_detects_corrupt_blob() {
     // повторная проверка видит его отсутствующим, запрос остаётся
     let (code, out) = run_verify(&s.config().data_dir, &["--quiet"]);
     assert_eq!(code, 1, "{out}");
-    assert!(out.contains(&format!("нет блоба {}", h.to_hex())), "{out}");
-    assert!(out.contains("запрошено у устройств 1"), "{out}");
+    assert!(
+        out.contains(&format!("missing blob {}", h.to_hex())),
+        "{out}"
+    );
+    assert!(out.contains("requested from devices: 1"), "{out}");
     assert!(
         !out.contains("server.db"),
         "--quiet печатает только проблемы: {out}"
@@ -530,7 +540,7 @@ async fn verify_detects_missing_blob() {
     let (code, out) = run_verify(&s.config().data_dir, &[]);
     assert_eq!(code, 1, "{out}");
     assert!(
-        out.contains(&format!("нет блоба {} (dir/b.md)", h.to_hex())),
+        out.contains(&format!("missing blob {} (dir/b.md)", h.to_hex())),
         "{out}"
     );
     assert!(out.contains("--repair-from"), "подсказка про бэкап: {out}");
@@ -555,7 +565,7 @@ async fn verify_repairs_from_backup() {
     );
     assert_eq!(code, 0, "{out}");
     assert!(
-        out.contains(&format!("восстановлен из бэкапа {}", a.to_hex())),
+        out.contains(&format!("{} restored from the backup", a.to_hex())),
         "{out}"
     );
     // битый оригинал — в карантине, на месте — проверенная копия
@@ -611,7 +621,7 @@ async fn verify_rejects_bad_backup_blob() {
     };
     let r = verify::verify_vault(s.config(), "notes", opts).unwrap();
     assert_eq!(r.corrupt, vec![a]);
-    assert_eq!(r.unrepaired, vec![(a, "в бэкапе тоже повреждён")]);
+    assert_eq!(r.unrepaired, vec![(a, "also corrupt in the backup")]);
     assert!(r.repaired.is_empty());
     // оригинал — в карантине, блоб запрошен у устройств
     assert!(!v.blobs.exists(&a));
@@ -625,7 +635,7 @@ async fn verify_rejects_bad_backup_blob() {
         &["--quiet", "--repair-from", bk.to_str().unwrap()],
     );
     assert_eq!(code, 1, "{out}");
-    assert!(out.contains("не восстановлен"), "{out}");
+    assert!(out.contains("not restored"), "{out}");
 }
 
 #[tokio::test]
@@ -638,7 +648,7 @@ async fn verify_checks_vault_key_record() {
         selfsync_server::db::vault::set_meta_blob(&c, "vault_key", b"not a record").unwrap();
     }
     let r = verify::verify_vault(s.config(), "notes", VerifyOptions::default()).unwrap();
-    assert!(r.key_problem.as_deref().unwrap().contains("не разбирается"));
+    assert!(r.key_problem.as_deref().unwrap().contains("cannot parse"));
     {
         let c = v.pool.get().unwrap();
         c.execute("DELETE FROM meta WHERE key = 'vault_key'", [])
@@ -655,7 +665,7 @@ async fn verify_checks_vault_key_record() {
         r.key_problem
             .as_deref()
             .unwrap()
-            .contains("нет записи ключа")
+            .contains("no encryption key record")
     );
 }
 
@@ -742,7 +752,7 @@ fn verify_start_errors_exit_2() {
     let data = tempfile::tempdir().unwrap();
     let (code, out) = run_verify(data.path(), &["--vault", "nope"]);
     assert_eq!(code, 2, "{out}");
-    assert!(out.contains("не найден"), "{out}");
+    assert!(out.contains("not found"), "{out}");
     let (code, _) = run_verify(data.path(), &["--repair-from", "/nonexistent/backup"]);
     assert_eq!(code, 2);
 }
@@ -851,20 +861,20 @@ async fn doctor_reports_setup_problems() {
             .collect()
     };
     let r = doctor(&config, &opts);
-    assert_eq!(find(&r, "каталог данных")[0].0, Level::Ok);
+    assert_eq!(find(&r, "data directory")[0].0, Level::Ok);
     assert_eq!(
-        find(&r, "внешний адрес")[0].0,
+        find(&r, "public address")[0].0,
         Level::Warn,
         "PUBLIC_URL не задан"
     );
-    let v = find(&r, "vault «notes»");
+    let v = find(&r, "vault “notes”");
     assert!(
         v.iter()
             .any(|(l, t)| *l == Level::Warn && t.contains("verify")),
         "{v:?}"
     );
     assert_eq!(
-        find(&r, "бэкапы")[0].0,
+        find(&r, "backups")[0].0,
         Level::Warn,
         "пустой каталог бэкапов"
     );
@@ -887,9 +897,9 @@ async fn doctor_reports_setup_problems() {
         .unwrap();
     }
     let r = doctor(&config, &opts);
-    assert_eq!(find(&r, "внешний адрес")[0].0, Level::Ok);
-    assert!(find(&r, "прокси").is_empty());
-    let v = find(&r, "vault «notes»");
+    assert_eq!(find(&r, "public address")[0].0, Level::Ok);
+    assert!(find(&r, "proxy").is_empty());
+    let v = find(&r, "vault “notes”");
     assert!(
         v.iter()
             .any(|(l, t)| *l == Level::Ok && t.contains("verify")),
@@ -897,7 +907,7 @@ async fn doctor_reports_setup_problems() {
     );
     assert!(
         v.iter()
-            .any(|(l, t)| *l == Level::Fail && t.contains("место")),
+            .any(|(l, t)| *l == Level::Fail && t.contains("out of space")),
         "{v:?}"
     );
     assert!(r.failed());
@@ -906,6 +916,41 @@ async fn doctor_reports_setup_problems() {
     std::fs::set_permissions(&config.data_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     config.trusted_proxy = false;
     let r = doctor(&config, &opts);
-    assert_eq!(find(&r, "каталог данных")[0].0, Level::Warn);
-    assert_eq!(find(&r, "прокси")[0].0, Level::Warn);
+    assert_eq!(find(&r, "data directory")[0].0, Level::Warn);
+    assert_eq!(find(&r, "proxy")[0].0, Level::Warn);
+}
+
+/// Язык вывода: `SELFSYNC_LANG`, иначе локаль; без них — английский.
+#[test]
+fn messages_follow_language() {
+    let run = |envs: &[(&str, &str)], args: &[&str]| {
+        let data = tempfile::tempdir().unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_selfsync"))
+            .args(args)
+            .env_clear()
+            .env("SELFSYNC_DATA_DIR", data.path())
+            .envs(envs.iter().copied())
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap() + &String::from_utf8(out.stderr).unwrap()
+    };
+    for envs in [
+        &[][..],
+        &[("LANG", "C.UTF-8")],
+        &[("LANG", "ru_RU.UTF-8"), ("SELFSYNC_LANG", "en")],
+    ] {
+        assert!(run(envs, &["vault", "list"]).contains("no vaults"));
+        for cmd in ["--help", "backup --help", "vault --help", "gc --help"] {
+            let help = run(envs, &cmd.split(' ').collect::<Vec<_>>());
+            let cyrillic = help.chars().any(|c| ('а'..='я').contains(&c));
+            assert!(!cyrillic, "{cmd}: {help}");
+        }
+    }
+    for envs in [
+        [("LANG", "ru_RU.UTF-8"), ("LC_ALL", "")],
+        [("LANG", "C"), ("SELFSYNC_LANG", "ru")],
+    ] {
+        assert!(run(&envs, &["vault", "list"]).contains("vault'ов нет"));
+        assert!(run(&envs, &["--help"]).contains("Токены устройств"));
+    }
 }

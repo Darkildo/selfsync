@@ -8,6 +8,6 @@ services:
     build:
       context: .
       args:
-        VERSION: ${SELFSYNC_VERSION:?задайте SELFSYNC_VERSION в .env}
+        VERSION: ${SELFSYNC_VERSION:?set SELFSYNC_VERSION in .env}
     image: selfsync-quickstart:${SELFSYNC_VERSION}
     pull_policy: build

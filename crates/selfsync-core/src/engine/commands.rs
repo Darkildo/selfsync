@@ -1,6 +1,7 @@
 //! Команды интерфейса (окно восстановления, история, устройства, подключение по QR,
 //! настройки vault'а) и решения пользователя по конфликтам.
 
+use crate::{tr, trs};
 use selfsync_proto::v1 as pb;
 use selfsync_proto::{MINOR_QUOTA, MINOR_READ_ONLY, MINOR_REKEY};
 
@@ -55,14 +56,27 @@ async fn start_rekey(cx: &Ctx, password: String, remember: bool) -> SyncResult<U
         })
     };
     if !cx.with(|s| s.encrypted()) {
-        return fail("no_vault_key", "vault не зашифрован");
+        return fail(
+            "no_vault_key",
+            trs!("the vault is not encrypted", "vault не зашифрован"),
+        );
     }
     if cx.with(|s| s.index.migration.is_some() || s.rekey.is_some()) {
-        return fail("rekey_in_progress", "перешифровка уже идёт");
+        return fail(
+            "rekey_in_progress",
+            trs!(
+                "re-encryption is already in progress",
+                "перешифровка уже идёт"
+            ),
+        );
     }
     if server_minor(cx).await? < MINOR_REKEY {
         return Err(SyncError::ServerOutdated(
-            "сервер не умеет смену ключа: обновите его до 0.3.0 или новее".into(),
+            trs!(
+                "the server does not support changing the key: update it to 0.3.0 or later",
+                "сервер не умеет смену ключа: обновите его до 0.3.0 или новее"
+            )
+            .into(),
         ));
     }
     // Пароль проверяется сразу, а не в цикле: окну нужен ответ «неверный пароль».
@@ -70,13 +84,16 @@ async fn start_rekey(cx: &Ctx, password: String, remember: bool) -> SyncResult<U
     if crate::crypto::has_prev(&vk.record) {
         return fail(
             "rekey_unfinished",
-            "предыдущая смена ключа ещё не завершена",
+            trs!(
+                "the previous key change is not finished yet",
+                "предыдущая смена ключа ещё не завершена"
+            ),
         );
     }
     match crate::crypto::open_master_key(&vk.record, &password) {
         Ok(_) => {}
         Err(crate::crypto::CryptoError::WrongPassword) => {
-            return fail("wrong_password", "неверный пароль");
+            return fail("wrong_password", trs!("wrong password", "неверный пароль"));
         }
         Err(e) => return fail("bad_vault_key", &e.to_string()),
     }
@@ -98,7 +115,9 @@ async fn remove_local(cx: &Ctx, path: &str) -> SyncResult<UiResult> {
         return Err(SyncError::Http {
             status: 409,
             code: "not_excluded".into(),
-            message: format!(
+            message: tr!(
+                "{root}: the path is not excluded on this device (or the rules have not been applied \
+                 yet)",
                 "{root}: путь не исключён на этом устройстве (или правила ещё не применены)"
             ),
         });
@@ -152,7 +171,10 @@ async fn remove_local(cx: &Ctx, path: &str) -> SyncResult<UiResult> {
         .count();
     cx.log(
         LogLevel::Info,
-        format!("{root}: удалено локальных копий {removed}, оставлено {kept}"),
+        tr!(
+            "{root}: local copies deleted: {removed}, kept: {kept}",
+            "{root}: удалено локальных копий {removed}, оставлено {kept}"
+        ),
     );
     Ok(UiResult::Removed {
         removed,
@@ -243,7 +265,7 @@ async fn exec(cx: &Ctx, cmd: UiCommand) -> SyncResult<UiResult> {
                     seq: e.seq,
                 });
             }
-            super::tags::report(cx, bad, "корзина");
+            super::tags::report(cx, bad, trs!("trash", "корзина"));
             Ok(UiResult::Deleted { items })
         }
         UiCommand::RestoreDeleted { paths } => {
@@ -279,7 +301,7 @@ async fn exec(cx: &Ctx, cmd: UiCommand) -> SyncResult<UiResult> {
                 super::tags::sign(keys.as_ref(), &mut kind, None);
                 ops.push(pb::Op { kind: Some(kind) });
             }
-            super::tags::report(cx, bad, "корзина");
+            super::tags::report(cx, bad, trs!("trash", "корзина"));
             let count = if ops.is_empty() {
                 0
             } else {
@@ -300,7 +322,11 @@ async fn exec(cx: &Ctx, cmd: UiCommand) -> SyncResult<UiResult> {
                 return Err(SyncError::Http {
                     status: 400,
                     code: "bad_field".into(),
-                    message: "seqs: по одному на путь или пусто".into(),
+                    message: trs!(
+                        "seqs: one per path, or empty",
+                        "seqs: по одному на путь или пусто"
+                    )
+                    .into(),
                 });
             }
             let mut sp = Vec::new();
@@ -321,7 +347,11 @@ async fn exec(cx: &Ctx, cmd: UiCommand) -> SyncResult<UiResult> {
         UiCommand::PurgeHistory { path, before_rev } => {
             if server_minor(cx).await? < MINOR_QUOTA {
                 return Err(SyncError::ServerOutdated(
-                    "сервер не умеет стирать историю: обновите его до 0.4.0 или новее".into(),
+                    trs!(
+                        "the server cannot erase history: update it to 0.4.0 or later",
+                        "сервер не умеет стирать историю: обновите его до 0.4.0 или новее"
+                    )
+                    .into(),
                 ));
             }
             let v = vp(&path)?;
@@ -341,7 +371,7 @@ async fn exec(cx: &Ctx, cmd: UiCommand) -> SyncResult<UiResult> {
                 .into_iter()
                 .partition(|r| revision_trusted(cx, Some(&sp), Some(r)));
             if !bad.is_empty() {
-                super::tags::report(cx, vec![path.clone()], "история");
+                super::tags::report(cx, vec![path.clone()], trs!("history", "история"));
             }
             let revisions = ok
                 .into_iter()
@@ -395,7 +425,7 @@ async fn exec(cx: &Ctx, cmd: UiCommand) -> SyncResult<UiResult> {
             // Сервер 0.1.x поле `read_only` молча отбросил бы и выдал полный доступ.
             if read_only && server_minor(cx).await? < MINOR_READ_ONLY {
                 return Err(SyncError::ServerOutdated(
-                    "сервер не поддерживает устройства только для чтения: обновите его до 0.2.1 или новее".into(),
+                    trs!("the server does not support read-only devices: update it to 0.2.1 or later", "сервер не поддерживает устройства только для чтения: обновите его до 0.2.1 или новее").into(),
                 ));
             }
             let offer = if want_handoff {
@@ -482,7 +512,10 @@ async fn exec(cx: &Ctx, cmd: UiCommand) -> SyncResult<UiResult> {
                 return Err(SyncError::Http {
                     status: 404,
                     code: "not_skipped".into(),
-                    message: format!("{p}: не в списке пропущенных"),
+                    message: tr!(
+                        "{p}: not in the list of skipped files",
+                        "{p}: не в списке пропущенных"
+                    ),
                 });
             }
             cx.with_mut(|s| {
@@ -502,7 +535,13 @@ async fn exec(cx: &Ctx, cmd: UiCommand) -> SyncResult<UiResult> {
                 s.need_full_scan = true;
                 s.sync_due = Some(s.now);
             });
-            cx.log(LogLevel::Info, "удаления подтверждены: полный обход");
+            cx.log(
+                LogLevel::Info,
+                trs!(
+                    "deletions confirmed: full scan",
+                    "удаления подтверждены: полный обход"
+                ),
+            );
             Ok(UiResult::Ok)
         }
         UiCommand::VerifyContent => {
@@ -544,19 +583,23 @@ async fn restore_revision(cx: &Ctx, path: &str, rev: u64) -> SyncResult<UiResult
         return Err(SyncError::Http {
             status: 404,
             code: "revision_not_found".into(),
-            message: format!("ревизии {rev} нет"),
+            message: tr!("no revision {rev}", "ревизии {rev} нет"),
         });
     };
     if !revision_trusted(cx, Some(&sp), Some(&r)) {
-        super::tags::report(cx, vec![key.clone()], "история");
+        super::tags::report(cx, vec![key.clone()], trs!("history", "история"));
         return Err(SyncError::Http {
             status: 409,
             code: "tampered".into(),
-            message: format!("ревизия {rev} подменена сервером"),
+            message: tr!(
+                "revision {rev} was forged by the server",
+                "ревизия {rev} подменена сервером"
+            ),
         });
     }
-    let hash =
-        Hash::from_slice(&r.hash).ok_or_else(|| SyncError::Protocol("ревизия без хэша".into()))?;
+    let hash = Hash::from_slice(&r.hash).ok_or_else(|| {
+        SyncError::Protocol(trs!("revision without a hash", "ревизия без хэша").into())
+    })?;
     let f = cx.with(|s| s.index.files.get(&key).cloned());
     let target = match &f {
         Some(f) if f.clean() || f.local.is_none() => key.clone(),
@@ -582,7 +625,11 @@ async fn restore_revision(cx: &Ctx, path: &str, rev: u64) -> SyncResult<UiResult
         return Err(SyncError::Http {
             status: 409,
             code: "file_changed".into(),
-            message: "файл изменился, повторите".into(),
+            message: trs!(
+                "the file has changed, try again",
+                "файл изменился, повторите"
+            )
+            .into(),
         });
     }
     cx.with_mut(|s| {

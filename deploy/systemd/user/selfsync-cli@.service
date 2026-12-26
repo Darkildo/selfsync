@@ -19,7 +19,7 @@
 # .git/ исключён из синка по умолчанию в конфигах, созданных клиентом с поддержкой --exec.
 
 [Unit]
-Description=selfsync: синхронизация папки %h/%I
+Description=selfsync: sync folder %h/%I
 After=network-online.target
 Wants=network-online.target
 

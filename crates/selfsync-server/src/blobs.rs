@@ -4,6 +4,7 @@
 //! атомарный `rename` в `blobs/` и `fsync` каталога. Существующий блоб с тем же хэшем —
 //! no-op. Сервер никогда не интерпретирует содержимое.
 
+use selfsync_core::{tr, trs};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -30,9 +31,9 @@ pub enum WriteOutcome {
 
 #[derive(Debug, thiserror::Error)]
 pub enum StreamError {
-    #[error("ошибка ввода-вывода: {0}")]
+    #[error("{}", tr!("I/O error: {}", "ошибка ввода-вывода: {}", .0))]
     Io(#[from] io::Error),
-    #[error("тело запроса оборвалось")]
+    #[error("{}", trs!("the request body was cut off", "тело запроса оборвалось"))]
     Body,
 }
 

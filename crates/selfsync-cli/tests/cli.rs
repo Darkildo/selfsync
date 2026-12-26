@@ -889,7 +889,7 @@ async fn lock_prevents_parallel_run() {
     .unwrap_err();
     let msg = format!("{err:#}");
     assert!(
-        msg.contains("другим процессом") && msg.contains("systemctl --user stop"),
+        msg.contains("another process") && msg.contains("systemctl --user stop"),
         "{msg}"
     );
     assert!(runner::run(a.path(), &ca, once(None)).await.is_err());
@@ -1293,7 +1293,7 @@ impl Script {
     }
 
     fn note(&mut self, text: &str) {
-        if text.contains("цифры")
+        if text.contains("digits")
             && let Some(s) = &self.signal
         {
             let _ = s.send(());
@@ -1479,10 +1479,10 @@ async fn join_hands_key_by_qr() {
         h.src
             .said
             .iter()
-            .any(|s| s.contains("подключилось по QR-коду"))
+            .any(|s| s.contains("connected with the QR code"))
     );
     // Цифры новое устройство показывает и при QR.
-    assert!(h.dst.said.iter().any(|s| s.contains("цифры обмена")));
+    assert!(h.dst.said.iter().any(|s| s.contains("exchange digits")));
     assert!(h.fresh.path().join(".selfsync/key").exists());
     // Пароль не нужен: ключ уже на устройстве.
     assert_eq!(sync(h.fresh.path(), &h.cfg).await, Outcome::Synced);
@@ -1539,13 +1539,16 @@ async fn join_declined_then_revoked() {
     let h = handoff_pair(&srv, "hr", true, &[false, true], true).await;
     assert_eq!((h.given, h.got), (Exchange::Refused, Exchange::Refused));
     assert!(
-        h.src.said.iter().any(|s| s.contains("отозвано")),
+        h.src.said.iter().any(|s| s.contains("revoked")),
         "{:?}",
         h.src.said
     );
     assert!(
         // Обмен отменён (404) или устройство уже отозвано (401) — смотря что раньше.
-        h.dst.said.iter().any(|s| s.starts_with("ключ не пришёл")),
+        h.dst
+            .said
+            .iter()
+            .any(|s| s.starts_with("the key did not arrive")),
         "отказ дошёл до нового устройства: {:?}",
         h.dst.said
     );

@@ -166,6 +166,7 @@ podman build -t localhost/selfsync:local --build-arg VERSION=X.Y.Z deploy/quicks
 | `SELFSYNC_MAX_BLOB_SIZE` | 512 МиБ | наибольший файл |
 | `SELFSYNC_MAX_BODY_SIZE` | 16 МиБ | тело запроса (метаданные, часть загрузки); согласуйте с прокси |
 | `SELFSYNC_LOG` | `info` | уровень журнала (имена файлов в журнал не попадают) |
+| `SELFSYNC_LANG` | локаль | язык вывода команд, журнала и сообщений об ошибках: `en` или `ru`. По умолчанию - по `LC_ALL`, `LC_MESSAGES` или `LANG`; любая локаль, кроме русской, - английский. Только переменная окружения; действует и для `selfsync-cli`, и для `install.sh` |
 | `SELFSYNC_TRUSTED_PROXY` | `0` | `1` - брать адрес клиента из `X-Forwarded-For` (крайний правый) |
 | `SELFSYNC_METRICS_TOKEN` | - | включает `GET /metrics` с этим bearer-токеном (не короче 16 символов) |
 | `SELFSYNC_SQLITE_SYNCHRONOUS` | `full` | `full` - ответ на запрос синхронизации значит, что изменение на диске; `normal` - быстрее на медленных дисках, но при пропадании питания или падении ОС последние подтверждённые изменения могут потеряться |

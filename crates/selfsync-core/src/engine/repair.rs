@@ -3,6 +3,7 @@
 //! устройство, у которого файл совпадает с базой, собирает его тем же кодом, что для Put,
 //! и заливает; сервер проверит хэш.
 
+use crate::tr;
 use std::collections::BTreeSet;
 
 use super::api;
@@ -98,7 +99,10 @@ pub(crate) async fn offer_wanted(cx: &Ctx) -> SyncResult<()> {
         if ok {
             cx.log(
                 LogLevel::Info,
-                format!("сервер просил блоб {key}: залит заново"),
+                tr!(
+                    "the server asked for blob {key}: uploaded again",
+                    "сервер просил блоб {key}: залит заново"
+                ),
             );
             sent.insert(h);
         }

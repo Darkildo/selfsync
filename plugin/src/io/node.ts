@@ -7,6 +7,7 @@
 
 type FsPromises = typeof import("node:fs/promises");
 
+import { tr } from "../i18n.ts";
 import type { Expect, FileMeta } from "../types.ts";
 import {
   asideNames,
@@ -111,7 +112,7 @@ export class NodeBackend implements FileBackend {
   private async inside(...paths: string[]): Promise<void> {
     for (const path of paths) {
       const link = await this.linkOn(path, true);
-      if (link !== null) throw new Error(`${path}: путь ведёт через символическую ссылку ${link} — вне vault'а не пишем`);
+      if (link !== null) throw new Error(tr(`${path}: the path goes through the symbolic link ${link}; not writing outside the vault`, `${path}: путь ведёт через символическую ссылку ${link} — вне vault'а не пишем`));
     }
   }
 
@@ -228,7 +229,7 @@ export class NodeBackend implements FileBackend {
     for (const name of asideNames(path)) {
       if (!(await this.fsp.lstat(this.abs(name)).catch(missing))) return name;
     }
-    throw new Error(`${path}: нет свободного временного имени`);
+    throw new Error(tr(`${path}: no free temporary name`, `${path}: нет свободного временного имени`));
   }
 
   async rename(from: string, to: string): Promise<void> {
@@ -290,12 +291,12 @@ export class NodeBackend implements FileBackend {
     // Дописывается только свой файл: не по ссылке и без второго имени. O_NOFOLLOW
     // нет на Windows — там остаётся проверка lstat.
     const st = await this.fsp.lstat(f);
-    if (!st.isFile() || st.nlink > 1) throw new Error(`временный файл ${name} подменён ссылкой`);
+    if (!st.isFile() || st.nlink > 1) throw new Error(tr(`temporary file ${name} was replaced by a link`, `временный файл ${name} подменён ссылкой`));
     const { O_RDWR, O_NOFOLLOW } = this.fsp.constants;
     const fh = await this.fsp.open(f, O_RDWR | (O_NOFOLLOW ?? 0));
     try {
       const { size } = await fh.stat();
-      if (size < offset) throw new Error(`разрыв во временном файле ${name}: ${size} < ${offset}`);
+      if (size < offset) throw new Error(tr(`gap in temporary file ${name}: ${size} < ${offset}`, `разрыв во временном файле ${name}: ${size} < ${offset}`));
       await fh.truncate(offset);
       await writeFully(fh, data, offset);
       await fh.sync();
@@ -411,7 +412,7 @@ async function writeFully(fh: FileHandle, data: Uint8Array, pos: number): Promis
   let off = 0;
   while (off < data.length) {
     const { bytesWritten } = await fh.write(data, off, data.length - off, pos + off);
-    if (bytesWritten <= 0) throw new Error(`запись не продвигается: ${off} из ${data.length} байт`);
+    if (bytesWritten <= 0) throw new Error(tr(`the write is not making progress: ${off} of ${data.length} bytes`, `запись не продвигается: ${off} из ${data.length} байт`));
     off += bytesWritten;
   }
 }

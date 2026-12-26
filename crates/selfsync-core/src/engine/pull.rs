@@ -6,6 +6,7 @@
 //! сохраняется после каждого файла, так что после перезапуска уже применённое
 //! распознаётся как своё эхо и пропускается.
 
+use crate::{tr, trs};
 use std::collections::BTreeSet;
 
 use prost::Message;
@@ -61,14 +62,23 @@ pub(crate) async fn pull(cx: &Ctx) -> SyncResult<bool> {
                 if since > 0 && (vs.seq < since || regenerated) {
                     // Сервер «моложе» клиента (восстановлен из бэкапа): полная сверка.
                     let why = if vs.seq < since {
-                        format!("сервер вернулся с seq {since} на {}", vs.seq)
+                        tr!(
+                            "the server went back from seq {since} to {}",
+                            "сервер вернулся с seq {since} на {}",
+                            vs.seq
+                        )
                     } else {
-                        format!(
+                        tr!(
+                            "the server database generation changed ({known:016x} → {:016x}), seq {}",
                             "сменилось поколение базы сервера ({known:016x} → {:016x}), seq {}",
-                            vs.generation, vs.seq
+                            vs.generation,
+                            vs.seq
                         )
                     };
-                    cx.log(LogLevel::Warn, format!("{why}: полная сверка"));
+                    cx.log(
+                        LogLevel::Warn,
+                        tr!("{why}: full reconciliation", "{why}: полная сверка"),
+                    );
                     cx.notify(Notice::ServerRewound);
                     rebaseline(cx, true);
                     cx.save().await?;
@@ -172,7 +182,14 @@ pub(crate) async fn download_requested(cx: &Ctx) -> SyncResult<bool> {
             continue;
         };
         let (mut items, bad) = decode(cx, vec![e]);
-        super::tags::report(cx, bad, "пропущенный по размеру файл");
+        super::tags::report(
+            cx,
+            bad,
+            trs!(
+                "file skipped because of its size",
+                "пропущенный по размеру файл"
+            ),
+        );
         let Some(it) = items.pop() else {
             continue;
         };
@@ -213,7 +230,11 @@ fn decode(cx: &Ctx, entries: Vec<pb::Entry>) -> (Vec<Item>, Vec<String>) {
             if p.encrypted == cx.with(|s| s.encrypted()) {
                 cx.log(
                     LogLevel::Warn,
-                    format!("запись seq {} не расшифровывается — пропущена", e.seq),
+                    tr!(
+                        "entry seq {} cannot be decrypted, skipped",
+                        "запись seq {} не расшифровывается — пропущена",
+                        e.seq
+                    ),
                 );
             }
             continue;
@@ -225,7 +246,12 @@ fn decode(cx: &Ctx, entries: Vec<pb::Entry>) -> (Vec<Item>, Vec<String>) {
         if let Err(b) = cx.with(|s| super::tags::check_entry(s, &key, &e)) {
             cx.log(
                 LogLevel::Warn,
-                format!("{key}: запись seq {} — {}", e.seq, super::tags::why(b)),
+                tr!(
+                    "{key}: entry seq {}: {}",
+                    "{key}: запись seq {} — {}",
+                    e.seq,
+                    super::tags::why(b)
+                ),
             );
             bad.push(key);
             continue;
@@ -244,7 +270,7 @@ async fn apply_batch(cx: &Ctx, entries: Vec<pb::Entry>, full_listing: bool) -> S
         .map(|i| i.key.clone())
         .chain(bad.iter().cloned())
         .collect();
-    super::tags::report(cx, bad, "журнал изменений");
+    super::tags::report(cx, bad, trs!("change log", "журнал изменений"));
     cx.with_mut(|s| {
         if s.index.rebaselined {
             s.index.rebaseline_seen.extend(listed.iter().cloned());
@@ -359,7 +385,10 @@ async fn apply_batch(cx: &Ctx, entries: Vec<pb::Entry>, full_listing: bool) -> S
         let (count, limit) = cx.with(|s| (s.index.skipped.len(), s.index.max_download));
         cx.log(
             LogLevel::Info,
-            format!("не скачано файлов больше лимита ({limit} байт): {count}"),
+            tr!(
+                "files over the limit ({limit} bytes) not downloaded: {count}",
+                "не скачано файлов больше лимита ({limit} байт): {count}"
+            ),
         );
         cx.notify(Notice::Skipped {
             count: u32::try_from(count).unwrap_or(u32::MAX),
@@ -432,7 +461,11 @@ async fn apply_folder(cx: &Ctx, it: &Item) -> SyncResult<bool> {
         Some(false) => {
             cx.log(
                 LogLevel::Warn,
-                format!("на сервере папка {} на месте локального файла", it.key),
+                tr!(
+                    "the server has the folder {} in place of a local file",
+                    "на сервере папка {} на месте локального файла",
+                    it.key
+                ),
             );
             Ok(false)
         }
@@ -561,7 +594,9 @@ async fn apply_file(cx: &Ctx, it: &Item) -> SyncResult<bool> {
         }
     }
     let Some(hash) = r.hash else {
-        return Err(SyncError::Protocol("живая запись без хэша".into()));
+        return Err(SyncError::Protocol(
+            trs!("live entry without a hash", "живая запись без хэша").into(),
+        ));
     };
     let f = match f {
         Some(c) if c.clean() && edited_unnoticed(cx, key, c.local).await? => {
@@ -700,7 +735,10 @@ async fn edited_unnoticed(cx: &Ctx, key: &str, local: Option<LocalObs>) -> SyncR
     }
     cx.log(
         LogLevel::Warn,
-        format!("{key}: содержимое изменилось без смены размера и времени — локальная правка"),
+        tr!(
+            "{key}: the contents changed but the size and time did not, treated as a local edit",
+            "{key}: содержимое изменилось без смены размера и времени — локальная правка"
+        ),
     );
     cx.with_mut(|s| {
         if let Some(f) = s.index.files.get_mut(key) {
@@ -847,7 +885,10 @@ async fn apply_tombstone(cx: &Ctx, it: &Item) -> SyncResult<bool> {
     });
     cx.log(
         LogLevel::Info,
-        format!("{key} удалён на другом устройстве, но изменён здесь — возвращается"),
+        tr!(
+            "{key} was deleted on another device but edited here: bringing it back",
+            "{key} удалён на другом устройстве, но изменён здесь — возвращается"
+        ),
     );
     cx.notify(Notice::RestoredEdited { path: key.clone() });
     Ok(false)
@@ -914,15 +955,19 @@ async fn hold_remote_mass_delete(
         cx.with_mut(|s| s.remote_trash = (now, 0));
         cx.log(
             LogLevel::Info,
-            format!("удаление с сервера {doomed} из {total} файлов подтверждено"),
+            tr!(
+                "deletion of {doomed} of {total} files by the server confirmed",
+                "удаление с сервера {doomed} из {total} файлов подтверждено"
+            ),
         );
         return Ok(());
     }
     cx.save().await?;
     cx.log(
         LogLevel::Warn,
-        format!(
-            "сервер велел удалить {gone} из {was} файлов (за {} мин): удаления не применены, синк остановлен",
+        tr!(
+            "the server asked to delete {gone} of {was} files (within {} min): deletions not \
+             applied, sync stopped", "сервер велел удалить {gone} из {was} файлов (за {} мин): удаления не применены, синк остановлен",
             REMOTE_TRASH_WINDOW_MS / 60_000
         ),
     );

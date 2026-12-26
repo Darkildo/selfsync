@@ -8,6 +8,7 @@
 // readBinary читает файл целиком — отсюда лимит размера файла на мобильных (README)
 // и кэш файла, читаемого по частям.
 
+import { tr } from "../i18n.ts";
 import type { Expect, FileMeta } from "../types.ts";
 import {
   asideNames,
@@ -233,7 +234,7 @@ export class AdapterBackend implements FileBackend {
     for (const name of asideNames(path)) {
       if (!(await this.a.exists(name))) return name;
     }
-    throw new Error(`${path}: нет свободного временного имени`);
+    throw new Error(tr(`${path}: no free temporary name`, `${path}: нет свободного временного имени`));
   }
 
   /** Переименование с заменой существующего (два шага, не атомарно). */
@@ -296,7 +297,7 @@ export class AdapterBackend implements FileBackend {
       await this.a.appendBinary(f, buffer(data));
       return;
     }
-    if (size < offset) throw new Error(`разрыв во временном файле ${name}: ${size} < ${offset}`);
+    if (size < offset) throw new Error(tr(`gap in temporary file ${name}: ${size} < ${offset}`, `разрыв во временном файле ${name}: ${size} < ${offset}`));
     // Хвост после смещения (повтор части после сбоя) или старый Obsidian без
     // appendBinary — переписать файл целиком.
     const head = new Uint8Array(await this.a.readBinary(f)).subarray(0, offset);
