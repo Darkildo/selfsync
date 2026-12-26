@@ -72,6 +72,12 @@ impl WasmEngine {
         self.inner.has_pending()
     }
 
+    /// Ничего не выполняется, кроме long-poll `/v1/wait`.
+    #[wasm_bindgen(js_name = isIdle)]
+    pub fn is_idle(&self) -> bool {
+        self.inner.is_idle()
+    }
+
     /// Когда движок хочет следующий `tick` (мс) или `undefined`.
     #[wasm_bindgen(js_name = nextWake)]
     pub fn next_wake(&self) -> Option<f64> {

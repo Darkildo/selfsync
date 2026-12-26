@@ -93,3 +93,26 @@ test("Runner: сбой самого free после паники не мешае
   assert.equal(fatal, 1);
   assert.ok(r.isStopped);
 });
+
+test("Runner: settled не ждёт висящий long-poll, idle ждёт", async () => {
+  // Действие, которое не завершается — как /v1/wait при «Сервер всегда запущен».
+  const hang = { perform: () => new Promise(() => {}) } as unknown as Executor;
+  let engineIdle = false;
+  const engine = {
+    ...fakeEngine((ev) => (ev.type === "tick" ? [{ type: "wait", id: 1, since: 0, timeout: 25 }] : [])),
+    isIdle: () => engineIdle,
+  };
+  const r = new Runner({}, null, hang, {}, Date.now, () => engine);
+  r.send({ type: "tick" });
+  let idle = false;
+  let settled = false;
+  void r.idle().then(() => (idle = true));
+  void r.settled().then(() => (settled = true));
+  await new Promise((res) => setTimeout(res, 0));
+  assert.equal(settled, false, "пока ядро занято, settled ждёт");
+  engineIdle = true;
+  r.send({ type: "tick" });
+  await new Promise((res) => setTimeout(res, 0));
+  assert.equal(settled, true);
+  assert.equal(idle, false);
+});
