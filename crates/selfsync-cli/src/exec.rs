@@ -198,7 +198,7 @@ impl Exec {
                     tokio::fs::create_dir_all(self.state.join("tmp")).await?;
                     write_durable(&f, &data).await?;
                 } else {
-                    let mut fh = tokio::fs::OpenOptions::new().write(true).open(&f).await?;
+                    let mut fh = open_own(&f).await?;
                     let size = fh.metadata().await?.len();
                     if size < offset {
                         return Ok(failed(format!(
@@ -707,10 +707,57 @@ fn mtime_ms(md: &std::fs::Metadata) -> i64 {
 }
 
 /// Запись с fsync: rename поверх старого файла не оставит пустышку после сбоя питания.
+/// Файл всегда новый (как `writeDurable` в плагине): на этом имени может лежать ссылка
+/// на чужой файл или, после сбоя посреди замены, второе имя самой заметки.
 async fn write_durable(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    let mut f = tokio::fs::File::create(path).await?;
+    let mut f = create_new(path).await?;
     f.write_all(data).await?;
     f.sync_all().await
+}
+
+/// Новый файл вместо того, что лежит на этом имени: удаляется только имя, а
+/// `create_new` не пойдёт по ссылке, появившейся в промежутке.
+async fn create_new(path: &Path) -> std::io::Result<tokio::fs::File> {
+    let mut tries = 0;
+    loop {
+        match tokio::fs::remove_file(path).await {
+            Err(e) if !not_found(&e) => return Err(e),
+            _ => {}
+        }
+        let r = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .await;
+        tries += 1;
+        match r {
+            // Тот же файл кэша параллельно пишет другая задача.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 10 => {}
+            r => return r,
+        }
+    }
+}
+
+/// Открыть свой временный файл на дозапись: не по ссылке и без второго имени.
+async fn open_own(path: &Path) -> std::io::Result<tokio::fs::File> {
+    let mut opts = tokio::fs::OpenOptions::new();
+    opts.write(true);
+    #[cfg(unix)]
+    opts.custom_flags(libc::O_NOFOLLOW);
+    let own = |md: &std::fs::Metadata| {
+        #[cfg(unix)]
+        let single = std::os::unix::fs::MetadataExt::nlink(md) == 1;
+        #[cfg(not(unix))]
+        let single = true;
+        md.is_file() && single
+    };
+    if !own(&tokio::fs::symlink_metadata(path).await?) {
+        return Err(std::io::Error::other(format!(
+            "временный файл {} подменён ссылкой",
+            path.display()
+        )));
+    }
+    opts.open(path).await
 }
 
 async fn read_range(
@@ -761,6 +808,48 @@ mod tests {
             .collect();
         v.sort();
         v
+    }
+
+    /// Ссылка на имени временного файла: чужой файл не меняется, запись проходит.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn temp_name_link_does_not_leak_outside() {
+        for hard in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let dir = root.path().join("vault");
+            std::fs::create_dir_all(dir.join(STATE_DIR).join("tmp")).unwrap();
+            let out = root.path().join("outside.md");
+            std::fs::write(&out, b"original").unwrap();
+            let plant = |at: PathBuf| {
+                if hard {
+                    std::fs::hard_link(&out, at).unwrap();
+                } else {
+                    std::os::unix::fs::symlink(&out, at).unwrap();
+                }
+            };
+            let ex = Exec::new(&dir, "http://127.0.0.1:9", None).unwrap();
+            plant(dir.join(format!("a.md{TEMP_SUFFIX}")));
+            let r = ex.perform(write("a.md", b"new", Expect::Absent)).await;
+            assert!(matches!(r, IoResult::Stat { .. }), "{r:?}");
+            assert_eq!(std::fs::read(dir.join("a.md")).unwrap(), b"new");
+            assert_eq!(names(&dir), vec!["a.md"]);
+
+            // Продолжение скачивания: по ссылке не дописывается.
+            let temp = |offset| Action::WriteTemp {
+                id: 2,
+                temp: "t".into(),
+                offset,
+                data: b"xx".to_vec(),
+            };
+            plant(ex.temp("t"));
+            let r = ex.perform(temp(2)).await;
+            assert!(matches!(r, IoResult::Failed { .. }), "{r:?}");
+            // Сначала — новый файл, дальше дописывается.
+            assert_eq!(ex.perform(temp(0)).await, IoResult::Done);
+            assert_eq!(ex.perform(temp(2)).await, IoResult::Done);
+            assert_eq!(std::fs::read(ex.temp("t")).unwrap(), b"xxxx");
+            assert_eq!(std::fs::read(&out).unwrap(), b"original");
+        }
     }
 
     #[tokio::test]

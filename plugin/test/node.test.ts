@@ -146,3 +146,70 @@ test("Node: через символическую ссылку ничего не
     assert.equal(await realFsp.readFile(join(vault, "inside.md"), "utf8"), "inside");
   });
 });
+
+test("Node: ссылка на имени временного файла не выводит запись наружу", async () => {
+  for (const kind of ["symlink", "link"] as const) {
+    await withVault(async (root) => {
+      const vault = join(root, "vault");
+      const store = join(root, "store");
+      const out = join(root, "outside.md");
+      await realFsp.writeFile(out, "original");
+      await realFsp.mkdir(join(store, "tmp"), { recursive: true });
+      const fs = new NodeBackend(vault, store, realFsp, { caseSensitive: true });
+
+      await realFsp[kind](out, join(vault, "a.md.selfsync-tmp"));
+      assert.equal((await fs.writeAtomic("a.md", bytes("new"), { kind: "absent" })).kind, "written");
+      assert.equal(await realFsp.readFile(join(vault, "a.md"), "utf8"), "new");
+      assert.deepEqual((await realFsp.readdir(vault)).filter((n) => n.includes("selfsync-tmp")), []);
+
+      await realFsp[kind](out, join(store, "index.bin.selfsync-tmp"));
+      await fs.storeWrite("index.bin", bytes("index"));
+      assert.equal(await realFsp.readFile(join(store, "index.bin"), "utf8"), "index");
+
+      // Продолжение скачивания: по ссылке не дописывается, с начала — новый файл.
+      await realFsp[kind](out, join(store, "tmp", "dl"));
+      await assert.rejects(fs.tempWrite("dl", 2, bytes("xx")));
+      await fs.tempWrite("dl", 0, bytes("xx"));
+      await fs.tempWrite("dl", 2, bytes("yy"));
+      assert.equal(await realFsp.readFile(join(store, "tmp", "dl"), "utf8"), "xxyy");
+
+      assert.equal(await realFsp.readFile(out, "utf8"), "original");
+    });
+  }
+});
+
+test("Node: второе имя заметки после сбоя посреди замены — запись не портит заметку", async () => {
+  await withVault(async (root) => {
+    const vault = join(root, "vault");
+    const fs = new NodeBackend(vault, join(root, "store"), realFsp, { caseSensitive: true });
+    // link сделан, unlink — нет: временное имя и заметка — один файл.
+    await realFsp.writeFile(join(vault, "a.md"), "note");
+    await realFsp.link(join(vault, "a.md"), join(vault, "a.md.selfsync-tmp"));
+    const r = await fs.writeAtomic("a.md", bytes("remote"), { kind: "stat", size: 1, mtime: 1 });
+    assert.equal(r.kind, "precondition");
+    const st = await fs.stat("a.md");
+    assert.ok(st);
+    const w = await fs.writeAtomic("a.md", bytes("remote"), { kind: "stat", size: st.size, mtime: st.mtime });
+    assert.equal(w.kind, "written");
+    assert.equal(w.kind === "written" && w.displaced, undefined);
+    assert.deepEqual(await realFsp.readdir(vault), ["a.md"]);
+    assert.equal(await realFsp.readFile(join(vault, "a.md"), "utf8"), "remote");
+  });
+});
+
+test("Node: папка, подменённая ссылкой сразу после обхода, — запись и чтение не идут наружу", async () => {
+  await withVault(async (root) => {
+    const vault = join(root, "vault");
+    const ext = join(root, "external");
+    await realFsp.mkdir(ext);
+    await realFsp.writeFile(join(ext, "w.md"), "outside");
+    await realFsp.mkdir(join(vault, "dir"));
+    const fs = new NodeBackend(vault, join(root, "store"), realFsp, { caseSensitive: true });
+    await fs.list();
+    await realFsp.rmdir(join(vault, "dir"));
+    await realFsp.symlink(ext, join(vault, "dir"), "dir");
+    await assert.rejects(fs.writeAtomic("dir/new.md", bytes("remote"), { kind: "absent" }));
+    assert.equal(await fs.read("dir/w.md", 0), null);
+    assert.deepEqual(await realFsp.readdir(ext), ["w.md"]);
+  });
+});

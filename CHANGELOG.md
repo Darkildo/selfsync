@@ -5,6 +5,9 @@ Release notes for each version; earlier versions are described on the [releases 
 ## Unreleased
 
 - **Server, fix.** Reading a vault's used space from a database that the server has not opened since the update (no quarantine table yet) failed instead of counting the quarantine as empty. The open-source server always migrates first; tools that read vault databases directly (the hosted admin pages, per-account quotas) hit it.
+- **Plugin, fix.** With "Server is always running" on, choosing a version in the conflicts window left the button spinning forever and the list was not refreshed: the window waited for the long-poll request too, and that one never ends. Found and fixed by [@eancarr](https://github.com/eancarr).
+- **Plugin (desktop) and CLI, security.** A temporary file is always created anew. Before, if its name (`note.md.selfsync-tmp`, a partial download, the saved index) was already taken by a symbolic or hard link, the data was written into the file the link led to, outside the vault. The same happened to the note itself if a crash had left the temporary name as its second hard link. The desktop plugin also checks every folder on the path right before reading or writing instead of remembering the check for 2 seconds. Found by [@ushiradineth](https://github.com/ushiradineth) in their fork.
+- **Dependencies.** Updated crates with published advisories: `rustls`, `rustls-webpki`, `webpki-root-certs`, SQLite (`rusqlite` 0.42), `serde_json`, `url`.
 
 ## 0.11.0
 
