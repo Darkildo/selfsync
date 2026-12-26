@@ -132,10 +132,10 @@ pub(crate) async fn diagnose(cx: &Ctx) -> Vec<DiagCheck> {
     if !server_steps(cx, &mut out).await {
         return out;
     }
-    let Some((seq, read_only)) = token_step(cx, &mut out).await else {
+    let Some((seq, read_only, max_file)) = token_step(cx, &mut out).await else {
         return out;
     };
-    body_step(cx, read_only, &mut out).await;
+    body_step(cx, read_only, max_file, &mut out).await;
     wait_step(cx, seq, &mut out).await;
     out
 }
@@ -222,8 +222,9 @@ async fn server_steps(cx: &Ctx, out: &mut Vec<DiagCheck>) -> bool {
     true
 }
 
-/// Токен: `(seq, только для чтения)` или `None`, если дальше проверять нечего.
-async fn token_step(cx: &Ctx, out: &mut Vec<DiagCheck>) -> Option<(u64, bool)> {
+/// Токен: `(seq, только для чтения, лимит файла на сервере)` или `None`, если дальше
+/// проверять нечего. Лимит 0 — сервер его не сообщил.
+async fn token_step(cx: &Ctx, out: &mut Vec<DiagCheck>) -> Option<(u64, bool, u64)> {
     match api::changes(cx, 0, 1).await {
         Ok(r) => {
             let vs = r.vault.unwrap_or_default();
@@ -233,7 +234,7 @@ async fn token_step(cx: &Ctx, out: &mut Vec<DiagCheck>) -> Option<(u64, bool)> {
                 if vs.read_only { "read_only" } else { "ok" },
                 "",
             ));
-            Some((vs.seq, vs.read_only))
+            Some((vs.seq, vs.read_only, vs.max_file_size))
         }
         Err(e) => {
             let code = match &e {
@@ -251,7 +252,7 @@ async fn token_step(cx: &Ctx, out: &mut Vec<DiagCheck>) -> Option<(u64, bool)> {
 
 /// Лимит тела у прокси: блоб с заведомо неверным хэшем сервер прочитает целиком и
 /// откажет `hash_mismatch`, а прокси с лимитом ответит 413 раньше.
-async fn body_step(cx: &Ctx, read_only: bool, out: &mut Vec<DiagCheck>) {
+async fn body_step(cx: &Ctx, read_only: bool, max_file: u64, out: &mut Vec<DiagCheck>) {
     if read_only {
         out.push(check("body", DiagLevel::Skip, "read_only", ""));
         return;
@@ -289,6 +290,11 @@ async fn body_step(cx: &Ctx, read_only: bool, out: &mut Vec<DiagCheck>) {
             "unexpected",
             format!("HTTP {status}"),
         ),
+        // Сервер отвечает 413, не дочитав тело, и закрывает соединение: клиент, который
+        // ещё пишет, может увидеть обрыв вместо ответа. Проба больше его лимита — он и есть.
+        Err(_) if max_file != 0 && BODY_PROBE as u64 > max_file => {
+            check("body", DiagLevel::Ok, "server_limit", "")
+        }
         // Прокси, обрывающий большое тело, выглядит как сетевая ошибка.
         Err(e) => check("body", DiagLevel::Fail, "body_limit", e.to_string()),
     });

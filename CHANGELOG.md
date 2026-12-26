@@ -2,6 +2,10 @@
 
 Release notes for each version; earlier versions are described on the [releases page](https://github.com/Darkildo/selfsync/releases).
 
+## Unreleased
+
+- **Plugin and CLI, fix.** "Check connection" could blame a proxy for limiting the request body when the limit was the server's own file size limit (`SELFSYNC_MAX_BLOB_SIZE` or the vault's largest-file limit set below 1.5 MB): the server refuses the upload before reading it to the end and closes the connection, and the answer did not always reach the client.
+
 ## 0.12.0
 
 - **Server, fix.** Reading a vault's used space from a database that the server has not opened since the update (no quarantine table yet) failed instead of counting the quarantine as empty. The open-source server always migrates first; tools that read vault databases directly (the hosted admin pages, per-account quotas) hit it.

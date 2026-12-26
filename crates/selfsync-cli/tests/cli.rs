@@ -1225,6 +1225,36 @@ async fn diagnose_healthy_server() {
     assert!(!a.path().join(".selfsync/index.bin").exists());
 }
 
+/// Обрыв на большом теле вместо ответа 413: сервер закрывает соединение, не дочитав
+/// тело, и ответ до клиента доходит не всегда.
+#[tokio::test(flavor = "multi_thread")]
+async fn diagnose_connection_cut_on_large_body() {
+    use axum::{body::Body, http::Request, middleware::Next};
+    for (max_blob_size, want) in [(1 << 20, "server_limit"), (8 << 20, "body_limit")] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = selfsync_server::Config::for_tests(dir.path().to_path_buf());
+        config.max_blob_size = max_blob_size;
+        let state = AppState::new(config, Mode::Serve);
+        let cut = |req: Request<Body>, next: Next| async move {
+            // Паника в обработчике рвёт соединение без ответа.
+            assert!(req.method() != "PUT", "обрыв соединения для теста");
+            next.run(req).await
+        };
+        let app = selfsync_server::router(state.clone()).layer(axum::middleware::from_fn(cut));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let srv = Server {
+            url,
+            state,
+            _dir: dir,
+        };
+        let (a, ca) = folder(&srv, "diag", "a");
+        let d = diagnose(a.path(), &ca).await;
+        assert!(d.contains(&("body".into(), want.into())), "{want}: {d:?}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn diagnose_finds_typical_problems() {
     // Прокси перед сервером: client_max_body_size 1m и срезанный заголовок версии.
