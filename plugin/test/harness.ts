@@ -142,7 +142,8 @@ export class TestClient {
       forgetKey: () => (this.rememberedKey = undefined),
     });
     this.runner.send({ type: "start", key: key ?? null });
-    await this.runner.idle();
+    // С long-poll запрос висит всегда: idle не наступил бы.
+    await (config.useWait ? this.runner.settled() : this.runner.idle());
   }
 
   /** Синк сейчас и ожидание, пока всё выполнено. */

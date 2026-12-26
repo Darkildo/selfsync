@@ -289,6 +289,31 @@ describe("команды окон", () => {
     await b.stop();
   });
 
+  test("конфликт решается при long-poll: settled не ждёт висящий /v1/wait", { timeout: 20_000 }, async () => {
+    const [a, b] = await pair("ui-conflicts-wait");
+    await a.write("c.md", "x\ny\nz\n");
+    await a.sync();
+    await b.sync();
+    await a.write("c.md", "x\nA\nz\n");
+    await b.write("c.md", "x\nB\nz\n");
+    await a.sync();
+    await b.sync();
+    await b.restart({ useWait: true });
+    const r = await b.runner.command({ type: "conflicts" });
+    const c = r.type === "conflicts" ? r.items[0] : undefined;
+    assert.ok(c);
+    b.runner.send({ type: "resolve", id: c.id, choice: "keepMine" });
+    let idle = false;
+    void b.runner.idle().then(() => (idle = true));
+    await b.runner.settled();
+    assert.equal(idle, false, "long-poll в полёте");
+    assert.equal(await b.read(c.copy), null, "копия убрана");
+    const after = await b.runner.command({ type: "conflicts" });
+    assert.ok(after.type === "conflicts" && after.items.length === 0);
+    await a.stop();
+    await b.stop();
+  });
+
   test("корзина сервера: восстановление удалённого", async () => {
     const [a, b] = await pair("ui-deleted");
     await a.write("gone.md", "keep me\n");
