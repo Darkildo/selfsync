@@ -285,8 +285,7 @@ unset IFS
 st=$(mktemp)
 { systemd-run --quiet --wait --collect --pipe \
 	-p DynamicUser=yes -p User=selfsync -p Group=selfsync \
-	-p StateDirectory=selfsync -p StateDirectoryMode=0700 -p UMask=0077 \
-	-p ReadWritePaths=-/var/lib/selfsync-backups \
+	-p 'StateDirectory=selfsync selfsync-backups' -p StateDirectoryMode=0700 -p UMask=0077 \
 	"$@" </dev/null 2>&1; echo $? >"$st"; } | cat
 code=$(cat "$st"); rm -f "$st"; exit "$code"
 EOF
