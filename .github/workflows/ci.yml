@@ -170,6 +170,12 @@ jobs:
           a b
           EOF
           grep -A 99 'EnvironmentFile=-/etc/a.env' out.txt | diff -u want.txt -
+          # systemd не подготовил каталоги: код 238 сохраняется, причина видна.
+          printf '#!/bin/sh\nexit 238\n' > "$stub/systemd-run"
+          code=0
+          PATH=$stub:$PATH SELFSYNC_LANG=en sh "$root/usr/local/bin/selfsync-admin" doctor 2> err.txt || code=$?
+          test "$code" = 238
+          grep -F /var/lib/private/selfsync-backups err.txt
       - name: quickstart — compose и образ из релиза
         working-directory: deploy/quickstart
         run: |

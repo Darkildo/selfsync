@@ -287,7 +287,24 @@ st=$(mktemp)
 	-p DynamicUser=yes -p User=selfsync -p Group=selfsync \
 	-p 'StateDirectory=selfsync selfsync-backups' -p StateDirectoryMode=0700 -p UMask=0077 \
 	"$@" </dev/null 2>&1; echo $? >"$st"; } | cat
-code=$(cat "$st"); rm -f "$st"; exit "$code"
+code=$(cat "$st"); rm -f "$st"
+# 238 — EXIT_STATE_DIRECTORY: systemd не подготовил каталоги и не запустил selfsync,
+# сам он об этом пишет только в журнал.
+if [ "$code" = 238 ]; then
+	case "${SELFSYNC_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}" in
+	[Rr][Uu] | [Rr][Uu][-_.@]*) cat >&2 <<'MSG' ;;
+ошибка: systemd не смог подготовить /var/lib/selfsync или /var/lib/selfsync-backups.
+Диск для бэкапов монтируйте в /var/lib/private/selfsync-backups, с правом записи.
+Подробности: journalctl -n 20
+MSG
+	*) cat >&2 <<'MSG' ;;
+error: systemd could not set up /var/lib/selfsync or /var/lib/selfsync-backups.
+Mount a backup disk at /var/lib/private/selfsync-backups, writable.
+Details: journalctl -n 20
+MSG
+	esac
+fi
+exit "$code"
 EOF
 chmod 0755 "$ROOT/usr/local/bin/selfsync-admin"
 
