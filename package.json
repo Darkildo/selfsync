@@ -1,0 +1,11 @@
+{
+  "name": "selfsync",
+  "private": true,
+  "license": "MIT",
+  "workspaces": [
+    "plugin"
+  ],
+  "scripts": {
+    "build": "npm run build -w plugin && cp plugin/main.js plugin/styles.css ."
+  }
+}

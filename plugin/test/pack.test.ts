@@ -83,3 +83,19 @@ test("ext-pure.ts загружается без пакета obsidian", async ()
   assert.equal(typeof pure.lintDict, "function");
   assert.equal(typeof pure.inflateRaw, "function");
 });
+
+test("сборка: import() модулей Node становится require (в окне Obsidian import() их не находит)", async () => {
+  const out = await esbuild.build({
+    stdin: { contents: `export const load = () => import("node:fs/promises");`, resolveDir: DIR, loader: "ts" },
+    bundle: true,
+    format: "cjs",
+    platform: "browser",
+    target: "es2022",
+    external: ["node:fs/promises"],
+    write: false,
+    plugins: [pack({})],
+  });
+  const code = out.outputFiles[0]!.text;
+  assert.match(code, /require\("node:fs\/promises"\)/);
+  assert.doesNotMatch(code, /\bimport\(/);
+});

@@ -11,6 +11,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   WASM_BINDGEN: "0.2.129"
+  WASM_OPT: "0.116.1" # binaryen 116
 
 jobs:
   rust:
@@ -44,12 +45,12 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: plugin/package-lock.json
+          cache-dependency-path: package-lock.json
       - name: wasm-bindgen и wasm-opt
         run: |
           cargo install wasm-bindgen-cli --version "$WASM_BINDGEN" --locked
-          sudo apt-get update && sudo apt-get install -y binaryen
-      - run: ./scripts/build-wasm.sh
+          cargo install wasm-opt --version "$WASM_OPT" --locked
+      - run: ./scripts/build-wasm.sh check
       # Ядро для джоба extension (надстройка собирается против этой же сборки).
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -63,6 +64,13 @@ jobs:
           npm run lint
           npm run build
           npm test
+      # Как в каталоге Obsidian: чистая копия, без Rust, сборка из корня.
+      - name: Сборка из корня даёт тот же main.js
+        run: |
+          git clone -q . ../clean
+          (cd ../clean && npm ci && npm run build)
+          cmp plugin/main.js ../clean/main.js
+          cmp plugin/styles.css ../clean/styles.css
 
   extension:
     name: Надстройка — selfsync-cloud против этого ядра

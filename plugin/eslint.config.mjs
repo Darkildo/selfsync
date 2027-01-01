@@ -14,6 +14,8 @@ export default defineConfig([
       },
     },
   },
+  // Каталог проверяет строже набора recommended: require запрещён совсем.
+  { files: ["src/**/*.ts"], rules: { "@typescript-eslint/no-require-imports": "error" } },
   // Сборка работает в Node, а не в Obsidian.
   {
     files: ["*.mjs", "src/build/*.mjs"],

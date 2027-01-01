@@ -16,6 +16,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   WASM_BINDGEN: "0.2.129"
+  WASM_OPT: "0.116.1" # binaryen 116
   ZIGBUILD: "0.20.1"
 
 jobs:
@@ -68,8 +69,8 @@ jobs:
       - name: wasm-bindgen и wasm-opt
         run: |
           cargo install wasm-bindgen-cli --version "$WASM_BINDGEN" --locked
-          sudo apt-get update && sudo apt-get install -y binaryen
-      - run: ./scripts/build-wasm.sh
+          cargo install wasm-opt --version "$WASM_OPT" --locked
+      - run: ./scripts/build-wasm.sh check
       - working-directory: plugin
         run: |
           npm ci

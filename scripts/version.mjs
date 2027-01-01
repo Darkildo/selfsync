@@ -58,10 +58,11 @@ function set(next) {
   const manifest = readJson("manifest.json");
   writeJson("manifest.json", { ...manifest, version: next });
   writeJson("versions.json", { ...readJson("versions.json"), [next]: manifest.minAppVersion });
-  for (const p of ["plugin/package.json", "plugin/package-lock.json"]) {
+  for (const p of ["plugin/package.json", "package-lock.json"]) {
     const j = readJson(p);
-    j.version = next;
-    if (j.packages?.[""]) j.packages[""].version = next;
+    // В lockfile корня плагин — workspace «plugin».
+    if (j.packages) j.packages.plugin.version = next;
+    else j.version = next;
     writeJson(p, j);
   }
   console.log(`версия ${next}; обновите Cargo.lock (cargo check) и закоммитьте`);
