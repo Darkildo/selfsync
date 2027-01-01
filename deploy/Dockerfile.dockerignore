@@ -1,4 +1,5 @@
 target
+node_modules
 plugin/node_modules
 plugin/main.js
 plugin/pkg

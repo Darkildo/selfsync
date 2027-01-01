@@ -26,7 +26,7 @@ Also:
 - **Network use.** The plugin talks only to the server address you enter: it uploads and downloads the files of your vault and their metadata (names, sizes, modification times). Without encryption the server stores your notes as they are; with encryption it stores only ciphertext.
 - **No telemetry.** The plugin sends nothing anywhere else.
 - **Direct file system access on desktop.** Obsidian's review flags this, so here is why. On desktop the plugin reads and writes the files of your vault through Node's `fs` module instead of Obsidian's API: a downloaded file replaces the old one atomically and is flushed to disk (`fsync`), so a crash or power loss never leaves a half-written note, and large attachments are read and hashed in chunks instead of being loaded into memory whole. It only touches paths inside the vault folder (plus Obsidian's trash when a file is deleted). On mobile it uses Obsidian's adapter API.
-- **Clipboard.** The "Copy link" button in "Connect a new device" writes the one-time connect link to the clipboard. The plugin never reads the clipboard.
+- **Clipboard.** The plugin writes to the clipboard only when you press a copy button: the one-time connect link, the recovery phrase, the sync log. It never reads the clipboard.
 - **WebAssembly inside `main.js`.** The sync core is Rust compiled to WebAssembly ([crates/selfsync-wasm](crates/selfsync-wasm)) and embedded into `main.js`, which is minified. The WebAssembly module and the translations (except English and Russian) are stored there compressed with plain deflate and unpacked at startup by [plugin/src/inflate.ts](plugin/src/inflate.ts) — see [plugin/src/build/pack.mjs](plugin/src/build/pack.mjs) for how the build packs them. Nothing is obfuscated or downloaded at runtime: release assets are built from this repository by the [release workflow](.github/workflows/release.yml) and carry GitHub build provenance attestations.
 - Deleted files go to Obsidian's trash (system or `.trash/`, as configured in Obsidian), never deleted permanently.
 
@@ -415,7 +415,7 @@ The threat model and what encryption does not hide are in [SECURITY.md](SECURITY
 ```sh
 cargo test --workspace                                   # core, server, client, sync scenarios
 cargo run --release -p selfsync-sim -- --runs 10000      # deterministic simulation with faults
-./scripts/build-wasm.sh                                  # core → plugin/pkg (1.5 MB budget)
+./scripts/build-wasm.sh                                  # core → plugin/pkg (1.5 MB budget); commit the result
 cargo build -p selfsync-server
 cd plugin && npm ci && npm run lint && npm run build && npm test   # plugin: Obsidian lint, build, e2e against the server
 ```

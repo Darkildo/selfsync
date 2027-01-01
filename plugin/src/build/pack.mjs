@@ -115,6 +115,11 @@ export function pack(options) {
   return {
     name: "selfsync-pack",
     setup(build) {
+      // import() модулей Node остаётся в коде плагина (каталог Obsidian запрещает
+      // require), но в main.js он должен стать require: настоящий import() в окне
+      // Obsidian не находит "node:fs/promises". Здесь, а не в esbuild.config.mjs,
+      // чтобы настройку получали и надстройки.
+      build.initialOptions.supported = { ...build.initialOptions.supported, "dynamic-import": false };
       if (wasm) {
         build.onResolve({ filter: /^selfsync-wasm-bytes$/ }, () => ({ path: wasm, namespace: WASM_NS }));
         build.onLoad({ filter: /.*/, namespace: WASM_NS }, (args) => ({

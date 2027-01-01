@@ -235,11 +235,12 @@ export default class SelfsyncPlugin extends Plugin {
     };
   }
 
-  private backend(): FileBackend {
+  private async backend(): Promise<FileBackend> {
     const adapter = this.app.vault.adapter;
     if (Platform.isDesktop && adapter instanceof FileSystemAdapter) {
-      // Node fs есть только в десктопном Obsidian (там у плагина CommonJS require): подгружается здесь, а не при загрузке main.js
-      const fsp = require("fs/promises") as typeof import("node:fs/promises");
+      // Node fs есть только в десктопном Obsidian (там у плагина CommonJS require): подгружается здесь, а не при загрузке main.js.
+      // import() сборка превращает в require (src/build/pack.mjs).
+      const fsp = await import("node:fs/promises");
       return new NodeBackend(adapter.getBasePath(), adapter.getFullPath(this.pluginDir), fsp, {
         caseSensitive: Platform.isLinux,
         trash: (p) => this.trash(p),
@@ -260,8 +261,8 @@ export default class SelfsyncPlugin extends Plugin {
     await a.trashLocal(path);
   }
 
-  private executor(server: string, token?: string): Executor {
-    return new Executor(this.backend(), new ObsidianHttp(requestUrl), { server, token });
+  private async executor(server: string, token?: string): Promise<Executor> {
+    return new Executor(await this.backend(), new ObsidianHttp(requestUrl), { server, token });
   }
 
   /** Номер последнего запуска: запуск, который пока читал индекс, успел устареть,
@@ -324,7 +325,7 @@ export default class SelfsyncPlugin extends Plugin {
       this.renderStatus();
       return;
     }
-    const exec = this.executor(this.settings.server, this.settings.token);
+    const exec = await this.executor(this.settings.server, this.settings.token);
     let index: Uint8Array | null;
     try {
       index = await exec.loadIndex();
@@ -387,7 +388,7 @@ export default class SelfsyncPlugin extends Plugin {
   ): Promise<{ message: string; offline: boolean } | null> {
     if (!server || !code) return { message: "server/code", offline: false };
     // Временный движок без токена: команда redeem — только HTTP, синк не запускается.
-    const tmp = new Runner({ deviceName: device }, null, this.executor(server), { log: (l, m) => this.addLog(l, m) });
+    const tmp = new Runner({ deviceName: device }, null, await this.executor(server), { log: (l, m) => this.addLog(l, m) });
     let r: UiResult;
     try {
       r = await tmp.command({ type: "redeem", code, name: device });
@@ -421,7 +422,7 @@ export default class SelfsyncPlugin extends Plugin {
   /** Получить ключ шифрования обменом с источником; ключ запоминается здесь
    *  (`rememberKey`). `true` — получен. */
   private async receiveKey(server: string, token: string, commit: Uint8Array, receive: KeyReceiver): Promise<boolean> {
-    const tmp = new Runner({ deviceName: this.settings.deviceName }, null, this.executor(server, token), {
+    const tmp = new Runner({ deviceName: this.settings.deviceName }, null, await this.executor(server, token), {
       log: (l, m) => this.addLog(l, m),
       rememberKey: (k) => this.app.saveLocalStorage(KEY_STORAGE, toBase64(k)),
     });
@@ -453,7 +454,7 @@ export default class SelfsyncPlugin extends Plugin {
     if (normalizeServer(server) === normalizeServer(this.settings.server) && vault === this.settings.vault) return;
     this.runner?.stop();
     this.runner = undefined;
-    await this.executor(server).deleteIndex();
+    await (await this.executor(server)).deleteIndex();
     this.app.saveLocalStorage(KEY_STORAGE, null);
   }
 
@@ -465,7 +466,7 @@ export default class SelfsyncPlugin extends Plugin {
 
   /** Проверка адреса до подключения: только шаги до токена. */
   async diagnoseServer(server: string): Promise<DiagCheck[]> {
-    const tmp = new Runner({ deviceName: this.settings.deviceName }, null, this.executor(server), { log: (l, m) => this.addLog(l, m) });
+    const tmp = new Runner({ deviceName: this.settings.deviceName }, null, await this.executor(server), { log: (l, m) => this.addLog(l, m) });
     try {
       const r = await tmp.command({ type: "diagnose" });
       return r.type === "diagnosis" ? r.checks.filter((c) => c.step !== "token") : [];

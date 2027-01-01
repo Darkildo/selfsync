@@ -1,7 +1,8 @@
 /target
 node_modules/
 /plugin/main.js
-/plugin/pkg/
+/main.js
+/styles.css
 /plugin/dist/
 *.selfsync-tmp
 .DS_Store

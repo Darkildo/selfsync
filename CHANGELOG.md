@@ -6,6 +6,7 @@ Release notes for each version; earlier versions are described on the [releases 
 
 - **Plugin and CLI, fix.** "Check connection" could blame a proxy for limiting the request body when the limit was the server's own file size limit (`SELFSYNC_MAX_BLOB_SIZE` or the vault's largest-file limit set below 1.5 MB): the server refuses the upload before reading it to the end and closes the connection, and the answer did not always reach the client.
 - **Installer, fix.** `selfsync-admin doctor` reported that `/var/lib/selfsync-backups` was not found even when backups were there, and `selfsync-admin verify --repair-from` could not read them. Run `install.sh` again to update the wrapper. Found and fixed by [@vovavili](https://github.com/vovavili). When systemd cannot set up the directories, `selfsync-admin` now says so instead of exiting silently, and the README names the right place to mount a backup disk: `/var/lib/private/selfsync-backups`.
+- **Plugin, build.** The plugin can be rebuilt from a clean clone without Rust: `npm ci && npm run build` in the repository root gives the same `main.js` as the release. The compiled core (`plugin/pkg`) is now in the repository, and CI checks that it matches the source byte for byte. Node's `fs` is loaded with `import()` instead of `require()`, as the Obsidian directory asks. Nothing changes in how the plugin works.
 
 ## 0.12.0
 

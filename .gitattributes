@@ -1,0 +1,2 @@
+plugin/pkg/** linguist-generated
+plugin/pkg/*.wasm binary
