@@ -65,7 +65,7 @@ function set(next) {
     else j.version = next;
     writeJson(p, j);
   }
-  console.log(`версия ${next}; обновите Cargo.lock (cargo check) и закоммитьте`);
+  console.log(`версия ${next}; обновите Cargo.lock (cargo check), пересоберите ядро (scripts/build-wasm.sh: байты WASM зависят от версии) и закоммитьте`);
 }
 
 const [cmd, arg] = process.argv.slice(2);

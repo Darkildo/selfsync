@@ -422,7 +422,7 @@ cd plugin && npm ci && npm run lint && npm run build && npm test   # plugin: Obs
 
 A failing simulation run reproduces by seed: `selfsync-sim --seed N --runs 1`; full trace with `SIM_FULL_TRACE=1`.
 
-Releases: `node scripts/version.mjs set X.Y.Z`, commit, then push an annotated tag `X.Y.Z` (no `v` prefix - Obsidian requires the tag to equal the manifest version). The workflow builds everything and creates a draft release; publish it after writing the release notes.
+Releases: `node scripts/version.mjs set X.Y.Z`, `cargo check`, `./scripts/build-wasm.sh` (the WASM bytes depend on the version), commit, then push an annotated tag `X.Y.Z` (no `v` prefix - Obsidian requires the tag to equal the manifest version). The workflow builds everything and creates a draft release; publish it after writing the release notes.
 
 ```
 crates/
