@@ -150,6 +150,7 @@ jobs:
           chmod +x "$stub/systemctl" "$stub/systemd-run"
           PATH=$stub:$PATH sh "$root/usr/local/bin/selfsync-admin" doctor "a b" > out.txt
           cat out.txt
+          grep -Fx 'StateDirectory=selfsync selfsync-backups' out.txt
           cat > want.txt <<'EOF'
           EnvironmentFile=-/etc/a.env
           -p
